@@ -1,0 +1,41 @@
+{
+  "highScore": 2715,
+  "bestLength": 25,
+  "entries": [
+    {
+      "id": "MRDEV",
+      "level": 3,
+      "bestLength": 21,
+      "score": 2715,
+      "date": 1797196821729
+    },
+    {
+      "id": "MRDEV",
+      "level": 2,
+      "bestLength": 20,
+      "score": 1379,
+      "date": 1797196695393
+    },
+    {
+      "id": "MRDEV",
+      "level": 2,
+      "bestLength": 14,
+      "score": 1099,
+      "date": 1797195813367
+    },
+    {
+      "id": "MRDEV",
+      "level": 2,
+      "bestLength": 10,
+      "score": 1264,
+      "date": 1797195942737
+    },
+    {
+      "id": "MRDEV",
+      "level": 1,
+      "bestLength": 25,
+      "score": 559,
+      "date": 1797196599987
+    }
+  ]
+}

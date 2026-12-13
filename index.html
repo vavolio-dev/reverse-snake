@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>REVERSE SNAKE — Nokia 3310 Edition</title>
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body class="theme-classic">
+  <main class="shell">
+    <section class="nokia-device" aria-label="Reverse Snake Handheld Console">
+      <header class="bezel-top">
+        <div class="brand">NOKIA <span>3310-REV</span></div>
+        <div class="bezel-actions">
+          <button id="btn-palette" class="bezel-btn" type="button" title="Switch LCD Palette">LCD</button>
+          <button id="btn-sound" class="bezel-btn" type="button" title="Toggle Piezo Sound">SFX:ON</button>
+          <button id="btn-music" class="bezel-btn" type="button" title="Toggle 8-Bit Soundtrack">BGM:ON</button>
+          <button id="btn-pause" class="bezel-btn" type="button" title="Pause / Resume (P)">PAUSE</button>
+        </div>
+      </header>
+
+      <div class="lcd-frame">
+        <!-- GDD 6.2 Nokia LCD HUD -->
+        <div class="lcd-hud" id="lcd-hud">
+          <div class="hud-left">
+            <span id="hud-level">LVL 01</span>
+            <span id="hud-lives" class="hud-lives" aria-label="Lives: 1 of 3"></span>
+            <span id="hud-score">00000</span>
+          </div>
+          <div class="hud-center">
+            <span id="hud-length">LEN: 05</span>
+          </div>
+          <div class="hud-right" id="hud-ammo" aria-label="Bait Ammo">
+            [●][○][○]
+          </div>
+        </div>
+
+        <div class="lcd-divider"></div>
+
+        <!-- Arena Canvas + Overlays (Title & Game Over render directly on canvas) -->
+        <div class="canvas-wrap" id="canvas-wrap">
+          <canvas id="game-canvas" width="500" height="500" aria-label="Reverse Snake Game Arena"></canvas>
+
+          <!-- PAUSE OVERLAY -->
+          <div class="lcd-overlay hidden" id="overlay-pause">
+            <div class="overlay-card">
+              <h2>PAUSED</h2>
+              <p class="subtitle" id="pause-sector">SECTOR 01</p>
+              <div class="overlay-actions">
+                <button id="btn-resume" class="lcd-btn primary" type="button">RESUME</button>
+                <button id="btn-restart-pause" class="lcd-btn" type="button">RESTART</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- STAGE CLEAR OVERLAY -->
+          <div class="lcd-overlay hidden" id="overlay-clear">
+            <div class="overlay-card clear-card">
+              <div class="pixel-badge" id="clear-stars">★★★</div>
+              <h2>STAGE CLEAR!</h2>
+              <p class="subtitle">SELF-BITE TRAP EXECUTED</p>
+              <div class="snapshot-row">
+                <img id="clear-snapshot" class="snapshot-img" alt="Final snake coil snapshot" />
+                <div class="score-breakdown" id="clear-breakdown"></div>
+              </div>
+              <div class="overlay-actions">
+                <button id="btn-next-level" class="lcd-btn primary" type="button">BUG SHOP &gt;</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- BETWEEN-LEVEL BUG SHOP OVERLAY -->
+          <div class="lcd-overlay hidden" id="overlay-shop">
+            <div class="overlay-card shop-card">
+              <div class="shop-header">
+                <span id="shop-stage-badge">BUG SHOP · LVL 01 CLEAR!</span>
+                <span id="shop-wallet">PTS: 00000</span>
+              </div>
+              <div class="shop-list" id="shop-list" role="listbox" aria-label="Bug Upgrades"></div>
+              <div class="shop-desc" id="shop-desc">SELECT AN UPGRADE</div>
+              <div class="overlay-actions shop-actions">
+                <button id="btn-shop-buy" class="lcd-btn primary" type="button">[ BUY UPGRADE ]</button>
+                <button id="btn-shop-next" class="lcd-btn" type="button">[ NEXT STAGE &gt; ]</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- TOP-5 LEADERBOARD IDENTIFIER ENTRY OVERLAY -->
+          <div class="lcd-overlay hidden" id="overlay-record">
+            <div class="overlay-card record-card">
+              <p class="record-death-reason" id="record-death-reason"></p>
+              <div class="pixel-badge">TOP 5 LEADERBOARD!</div>
+              <h2>ENTER PLAYER ID</h2>
+              <p class="subtitle" id="record-run-summary">LVL 01 · LEN 05 · PTS 00000</p>
+              <form id="record-form" class="record-form">
+                <label class="record-label" for="input-player-id">5-CHAR ID:</label>
+                <input
+                  id="input-player-id"
+                  class="record-input"
+                  type="text"
+                  maxlength="5"
+                  autocomplete="off"
+                  spellcheck="false"
+                  placeholder="BUG01"
+                  aria-label="5-character player identifier"
+                />
+                <div class="overlay-actions">
+                  <button id="btn-save-record" class="lcd-btn primary" type="submit">SAVE</button>
+                  <button id="btn-skip-record" class="lcd-btn" type="button">SKIP</button>
+                </div>
+              </form>
+            </div>
+          </div>
+        </div>
+
+        <div class="lcd-status-strip" id="lcd-status-strip">
+          <span id="status-mode">HUNTER</span>
+          <span id="status-lure">WAIT FOR LURE</span>
+          <span id="status-target">GOAL LEN: 11</span>
+        </div>
+      </div>
+
+      <!-- Mobile Bottom Dual Rounded Throw-Bait Controls (hidden on Desktop) -->
+      <footer class="controls-deck" id="controls-deck">
+        <button
+          id="btn-drop-left"
+          class="drop-btn drop-btn-round"
+          type="button"
+          disabled
+          aria-label="Throw Bait Left"
+        >
+          <span class="drop-label">THROW</span>
+          <span class="drop-sub">WAIT</span>
+        </button>
+        <div class="mobile-swipe-hint" id="mobile-swipe-hint">SWIPE ANYWHERE TO STEER</div>
+        <button
+          id="btn-drop-right"
+          class="drop-btn drop-btn-round"
+          type="button"
+          disabled
+          aria-label="Throw Bait Right"
+        >
+          <span class="drop-label">THROW</span>
+          <span class="drop-sub">WAIT</span>
+        </button>
+      </footer>
+    </section>
+  </main>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>

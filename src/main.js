@@ -1,0 +1,865 @@
+import { GAME_STATUS, MAX_LIVES_CAP } from './core/constants.js';
+import {
+  createGameState,
+  startStage,
+  updateGame,
+  queueBugDirection,
+  triggerDropBait,
+  togglePause,
+  canDropBait,
+  isSnakeInLureRadius,
+  drainEvents,
+  openShop,
+  proceedFromShop,
+} from './core/engine.js';
+import { resolveSwipeDirection } from './core/grid.js';
+import { getShopItemsView, purchaseUpgrade } from './core/shop.js';
+import {
+  getNextDefaultBugId,
+  mergeHighScoreRecords,
+  qualifiesForLeaderboard,
+  sanitizePlayerId,
+} from './core/scoring.js';
+import { NokiaRenderer } from './ui/renderer.js';
+import { RetroAudio } from './ui/audio.js';
+import { RetroMusicSequencer } from './ui/music.js';
+import { renderLivesSvgMarkup } from './ui/hearts.js';
+import { detectBrowserMobileLayout } from './ui/layout.js';
+import {
+  fetchSupabaseLeaderboard,
+  isSupabaseConfigured,
+  submitSupabaseLeaderboardEntry,
+} from './ui/supabaseLeaderboard.js';
+
+const STORAGE_KEY = 'reverse_snake_records_v1';
+const SUPABASE_CONFIG = {
+  url: import.meta.env.VITE_SUPABASE_URL || '',
+  publishableKey: import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY || '',
+};
+
+const canvas = document.getElementById('game-canvas');
+const canvasWrap = document.getElementById('canvas-wrap');
+const lcdFrame = document.querySelector('.lcd-frame');
+const renderer = new NokiaRenderer(canvas, 'classic');
+const audio = new RetroAudio();
+const music = new RetroMusicSequencer(() => audio.getOrCreateContext());
+const state = createGameState();
+
+// DOM elements
+const hudLevel = document.getElementById('hud-level');
+const hudLives = document.getElementById('hud-lives');
+const hudScore = document.getElementById('hud-score');
+const hudLength = document.getElementById('hud-length');
+const hudAmmo = document.getElementById('hud-ammo');
+
+const statusMode = document.getElementById('status-mode');
+const statusLure = document.getElementById('status-lure');
+const statusTarget = document.getElementById('status-target');
+
+const overlayPause = document.getElementById('overlay-pause');
+const overlayClear = document.getElementById('overlay-clear');
+const overlayShop = document.getElementById('overlay-shop');
+const overlayRecord = document.getElementById('overlay-record');
+const pauseSector = document.getElementById('pause-sector');
+
+const recordDeathReason = document.getElementById('record-death-reason');
+const recordRunSummary = document.getElementById('record-run-summary');
+const recordForm = document.getElementById('record-form');
+const inputPlayerId = document.getElementById('input-player-id');
+const btnSkipRecord = document.getElementById('btn-skip-record');
+
+const clearStars = document.getElementById('clear-stars');
+const clearSnapshot = document.getElementById('clear-snapshot');
+const clearBreakdown = document.getElementById('clear-breakdown');
+
+const shopStageBadge = document.getElementById('shop-stage-badge');
+const shopWallet = document.getElementById('shop-wallet');
+const shopList = document.getElementById('shop-list');
+const shopDesc = document.getElementById('shop-desc');
+const btnShopBuy = document.getElementById('btn-shop-buy');
+const btnShopNext = document.getElementById('btn-shop-next');
+
+const dropBtns = Array.from(document.querySelectorAll('.drop-btn'));
+const dropSubs = Array.from(document.querySelectorAll('.drop-sub'));
+const mobileSwipeHint = document.getElementById('mobile-swipe-hint');
+
+const btnResume = document.getElementById('btn-resume');
+const btnRestartPause = document.getElementById('btn-restart-pause');
+const btnNextLevel = document.getElementById('btn-next-level');
+
+const btnPalette = document.getElementById('btn-palette');
+const btnSound = document.getElementById('btn-sound');
+const btnMusic = document.getElementById('btn-music');
+const btnPause = document.getElementById('btn-pause');
+
+let currentPalette = 'classic';
+let lastFrameTime = performance.now();
+let snapshotCapturedForStatus = null;
+let lastStaticSplashKey = null;
+let cachedRecords = loadRecords();
+let shopCursorIndex = 0;
+let shopActionFocus = 'buy';
+let lastLivesRenderedKey = null;
+let awaitingLeaderboardEntry = false;
+let pendingRecordRun = null;
+
+async function fetchServerLeaderboard() {
+  if (isSupabaseConfigured(SUPABASE_CONFIG)) {
+    const cloudRecords = await fetchSupabaseLeaderboard(SUPABASE_CONFIG);
+    if (cloudRecords && Array.isArray(cloudRecords.entries)) {
+      cachedRecords = cloudRecords;
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(cachedRecords));
+      } catch {
+        // Ignore storage quota errors
+      }
+      lastStaticSplashKey = null;
+      return cachedRecords;
+    }
+    return null;
+  }
+
+  try {
+    const res = await fetch('/api/leaderboard', { cache: 'no-store' });
+    if (!res.ok) return null;
+    const data = await res.json();
+    if (data && Array.isArray(data.entries)) {
+      cachedRecords = {
+        highScore: Number(data.highScore) || 0,
+        bestLength: Number(data.bestLength) || 0,
+        entries: data.entries,
+      };
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(cachedRecords));
+      } catch {
+        // Ignore storage quota errors
+      }
+      lastStaticSplashKey = null;
+      return cachedRecords;
+    }
+  } catch {
+    // Offline or non-API static preview fallback to localStorage
+  }
+  return null;
+}
+
+async function submitLeaderboardEntry(entry) {
+  const defaultId = getNextDefaultBugId(cachedRecords.entries);
+  const cleanId = sanitizePlayerId(entry.id, defaultId);
+  const payload = {
+    id: cleanId,
+    level: entry.level,
+    bestLength: entry.bestLength,
+    score: entry.score,
+    date: Date.now(),
+  };
+
+  if (isSupabaseConfigured(SUPABASE_CONFIG)) {
+    const cloudRecords = await submitSupabaseLeaderboardEntry(SUPABASE_CONFIG, payload);
+    if (cloudRecords && Array.isArray(cloudRecords.entries)) {
+      cachedRecords = cloudRecords;
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(cachedRecords));
+      } catch {
+        // Ignore storage quota errors
+      }
+      lastStaticSplashKey = null;
+      return cachedRecords;
+    }
+    return saveRecord(payload.score, payload.level, payload.bestLength, payload.id);
+  }
+
+  try {
+    const res = await fetch('/api/leaderboard', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (res.ok) {
+      const data = await res.json();
+      if (data && Array.isArray(data.entries)) {
+        cachedRecords = {
+          highScore: Number(data.highScore) || 0,
+          bestLength: Number(data.bestLength) || 0,
+          entries: data.entries,
+        };
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(cachedRecords));
+        } catch {
+          // Ignore storage errors
+        }
+        lastStaticSplashKey = null;
+        return cachedRecords;
+      }
+    }
+  } catch {
+    // Fallback to local storage when offline
+  }
+
+  return saveRecord(payload.score, payload.level, payload.bestLength, payload.id);
+}
+
+function loadRecords() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return { highScore: 0, bestLength: 0, entries: [] };
+    const parsed = JSON.parse(raw);
+    return {
+      highScore: Number(parsed.highScore) || 0,
+      bestLength: Number(parsed.bestLength) || 0,
+      entries: Array.isArray(parsed.entries) ? parsed.entries : [],
+    };
+  } catch {
+    return { highScore: 0, bestLength: 0, entries: [] };
+  }
+}
+
+function saveRecord(score, level, bestLength, id) {
+  const defaultId = getNextDefaultBugId(cachedRecords.entries);
+  const records = mergeHighScoreRecords(loadRecords(), {
+    id: id || defaultId,
+    score,
+    level,
+    bestLength,
+  });
+  cachedRecords = records;
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(records));
+  } catch {
+    // Ignore storage quota errors
+  }
+  return records;
+}
+
+function formatPad(num, digits) {
+  return String(Math.max(0, Math.floor(num))).padStart(digits, '0');
+}
+
+function renderAmmoIcons(ammo, maxAmmo) {
+  let out = '';
+  for (let i = 0; i < maxAmmo; i += 1) {
+    out += i < ammo ? '[●]' : '[○]';
+  }
+  return out;
+}
+
+function openRecordOverlay(run) {
+  pendingRecordRun = run;
+  awaitingLeaderboardEntry = true;
+  const defaultBugId = getNextDefaultBugId(cachedRecords.entries);
+  recordDeathReason.textContent = run.reason || '';
+  recordDeathReason.classList.toggle('hidden', !run.reason);
+  recordRunSummary.textContent = `LVL ${formatPad(run.level, 2)} · LEN ${formatPad(run.bestLength, 2)} · PTS ${formatPad(run.score, 5)}`;
+  overlayRecord.classList.remove('hidden');
+  inputPlayerId.placeholder = defaultBugId;
+  inputPlayerId.value = '';
+  setTimeout(() => inputPlayerId.focus(), 20);
+}
+
+function closeRecordOverlay() {
+  awaitingLeaderboardEntry = false;
+  pendingRecordRun = null;
+  overlayRecord.classList.add('hidden');
+  lastStaticSplashKey = null;
+}
+
+async function handleGameOverLeaderboard(targetState) {
+  const run = {
+    level: targetState.level,
+    bestLength: targetState.levelBestLength ?? targetState.bestSnakeLength,
+    score: targetState.totalScore,
+    reason: targetState.lastEndReason || '',
+  };
+  await fetchServerLeaderboard();
+  if (state.status !== GAME_STATUS.GAME_OVER) return;
+  if (qualifiesForLeaderboard(cachedRecords.entries, run)) {
+    openRecordOverlay(run);
+  }
+}
+
+function syncOverlays() {
+  overlayPause.classList.toggle('hidden', state.status !== GAME_STATUS.PAUSED);
+  overlayClear.classList.toggle('hidden', state.status !== GAME_STATUS.STAGE_CLEAR);
+  overlayShop.classList.toggle('hidden', state.status !== GAME_STATUS.SHOP);
+  if (state.status !== GAME_STATUS.GAME_OVER && awaitingLeaderboardEntry) {
+    closeRecordOverlay();
+  }
+  const isSplash = state.status === GAME_STATUS.TITLE || state.status === GAME_STATUS.GAME_OVER;
+  canvasWrap.classList.toggle('clickable', isSplash && !awaitingLeaderboardEntry);
+  if (state.status === GAME_STATUS.SHOP) {
+    renderShopUI();
+  }
+}
+
+function renderShopUI() {
+  const items = getShopItemsView(state);
+  if (shopCursorIndex < 0 || shopCursorIndex >= items.length) {
+    shopCursorIndex = 0;
+  }
+  shopStageBadge.textContent = `BUG SHOP · LVL ${formatPad(state.level, 2)} CLEAR!`;
+  shopWallet.textContent = `PTS: ${formatPad(state.walletPoints, 5)}`;
+
+  shopList.innerHTML = '';
+  items.forEach((item, idx) => {
+    const row = document.createElement('button');
+    row.type = 'button';
+    row.className = 'shop-row';
+    if (idx === shopCursorIndex) row.classList.add('selected');
+    if (item.isMax) row.classList.add('maxed');
+    else if (!item.affordable) row.classList.add('unaffordable');
+    row.setAttribute('role', 'option');
+    row.setAttribute('aria-selected', idx === shopCursorIndex ? 'true' : 'false');
+
+    const iconEl = document.createElement('span');
+    iconEl.className = 'shop-row-icon';
+    iconEl.textContent = item.icon;
+    const nameEl = document.createElement('span');
+    nameEl.className = 'shop-row-name';
+    nameEl.textContent = item.name;
+    const pipsEl = document.createElement('span');
+    pipsEl.className = 'shop-row-pips';
+    pipsEl.textContent = item.pipMeter;
+    const costEl = document.createElement('span');
+    costEl.className = 'shop-row-cost';
+    costEl.textContent = item.isMax ? 'MAX' : `${item.cost}`;
+
+    row.append(iconEl, nameEl, pipsEl, costEl);
+    row.addEventListener('click', () => {
+      audio.ensureContext();
+      shopCursorIndex = idx;
+      shopActionFocus = 'buy';
+      renderShopUI();
+    });
+    row.addEventListener('dblclick', () => {
+      audio.ensureContext();
+      shopCursorIndex = idx;
+      buySelectedShopUpgrade();
+    });
+    shopList.appendChild(row);
+  });
+
+  const selected = items[shopCursorIndex];
+  if (selected) {
+    const statusHint = selected.isMax
+      ? 'MAXED'
+      : selected.affordable
+        ? `COST: ${selected.cost} PTS`
+        : `NEED ${selected.cost - state.walletPoints} MORE PTS`;
+    shopDesc.innerHTML = `<span>${selected.description}</span><span class="shop-desc-cost">${statusHint}</span>`;
+    btnShopBuy.disabled = selected.isMax || !selected.affordable;
+  }
+
+  btnShopBuy.classList.toggle('primary', shopActionFocus === 'buy');
+  btnShopNext.classList.toggle('primary', shopActionFocus === 'next');
+}
+
+function updateHUD() {
+  hudLevel.textContent = `LVL ${formatPad(state.level, 2)}`;
+  const livesKey = `${state.lives}/${MAX_LIVES_CAP}`;
+  if (livesKey !== lastLivesRenderedKey) {
+    hudLives.innerHTML = renderLivesSvgMarkup(state.lives, MAX_LIVES_CAP);
+    hudLives.setAttribute('aria-label', `Lives: ${state.lives} of ${MAX_LIVES_CAP}`);
+    lastLivesRenderedKey = livesKey;
+  }
+  const displayPoints =
+    state.status === GAME_STATUS.PLAYING
+      ? state.walletPoints + state.stageLureScoreEarned
+      : state.walletPoints;
+  hudScore.textContent = formatPad(displayPoints, 5);
+
+  const snakeLen = state.snake.segments.length || state.levelConfig.startLength;
+  hudLength.textContent = `LEN: ${formatPad(snakeLen, 2)}`;
+  hudAmmo.textContent = renderAmmoIcons(state.bug.ammo, state.bug.maxAmmo);
+
+  const inLure = isSnakeInLureRadius(state);
+  const countingDown = state.status === GAME_STATUS.PLAYING && state.countdownRemainingMs > 0;
+  const ready = !countingDown && canDropBait(state);
+  const isSlowed = state.snake.slowdownRemainingMs > 0;
+
+  if (countingDown) {
+    statusMode.textContent = `READY ${Math.ceil(state.countdownRemainingMs / 1000)}`;
+  } else if (state.snake.isFrenzy) {
+    statusMode.textContent = 'FRENZY!';
+  } else if (isSlowed) {
+    statusMode.textContent = 'DIZZY ?';
+  } else {
+    statusMode.textContent = 'HUNTER';
+  }
+  statusMode.classList.toggle('armed', countingDown || state.snake.isFrenzy || isSlowed);
+
+  if (inLure && state.bug.ammo > 0) {
+    statusLure.textContent = `+LURE! THW:${state.bug.throwPower}`;
+    statusLure.classList.add('armed');
+  } else if (inLure) {
+    statusLure.textContent = `+LURE · NEED [+]`;
+    statusLure.classList.add('armed');
+  } else if (state.bug.ammo <= 0) {
+    statusLure.textContent = 'NEED AMMO [+]';
+    statusLure.classList.remove('armed');
+  } else {
+    statusLure.textContent = `LURE R:${state.bug.lureRadius} · THW:${state.bug.throwPower}`;
+    statusLure.classList.remove('armed');
+  }
+
+  statusTarget.textContent = state.levelConfig.closedEdges
+    ? `CLOSED · GOAL: ${state.levelConfig.targetLength}`
+    : `GOAL LEN: ${state.levelConfig.targetLength}`;
+
+  let dropSubText = `LURE ${state.bug.lureRadius}`;
+  let hintText = 'SWIPE ANYWHERE TO STEER';
+  if (countingDown) {
+    dropSubText = `WAIT ${Math.ceil(state.countdownRemainingMs / 1000)}`;
+    hintText = 'SWIPE TO BUFFER TURN';
+  } else if (ready) {
+    dropSubText = `THW ${state.bug.throwPower}`;
+    hintText = 'SNAKE IN LURE · THROW!';
+  } else if (state.bug.ammo <= 0) {
+    dropSubText = 'NO [+]';
+    hintText = inLure ? '+LURE PTS! FIND [+]' : 'SCAVENGE [+] AMMO';
+  } else {
+    dropSubText = `R:${state.bug.lureRadius}`;
+    hintText = 'SWIPE ANYWHERE TO STEER';
+  }
+
+  for (const btn of dropBtns) {
+    btn.disabled = !ready;
+    btn.classList.toggle('ready', ready);
+  }
+  for (const sub of dropSubs) {
+    sub.textContent = dropSubText;
+  }
+  if (mobileSwipeHint) {
+    mobileSwipeHint.textContent = hintText;
+  }
+}
+
+function captureSnapshot() {
+  renderer.render(state, performance.now(), { records: cachedRecords, snapshotOnly: true });
+  return canvas.toDataURL('image/png');
+}
+
+function renderStageClearSummary(summary) {
+  const starIcons = '★'.repeat(summary.stars) + '☆'.repeat(3 - summary.stars);
+  clearStars.textContent = `${starIcons} SECTOR ${formatPad(summary.level, 2)} CLEAR`;
+  clearSnapshot.src = captureSnapshot();
+  const lureSec = (summary.lureTimeMs / 1000).toFixed(1);
+  clearBreakdown.innerHTML = [
+    `LURE TIME (${lureSec}s): <strong>+${summary.lureScore}</strong>`,
+    `SNAKE LEN (${summary.finalLength}×50): <strong>+${summary.lengthScore}</strong>`,
+    `LVL ${formatPad(summary.level, 2)} BONUS: <strong>+${summary.levelBonus}</strong>`,
+    `STAGE TOTAL: <strong>+${summary.stageScore}</strong>`,
+    `SHOP WALLET: <strong>${formatPad(state.walletPoints, 5)} PTS</strong>`,
+    `RUN SCORE: <strong>${formatPad(summary.totalScore, 5)}</strong>`,
+  ].join('<br/>');
+  snapshotCapturedForStatus = GAME_STATUS.STAGE_CLEAR;
+}
+
+function handleEvents() {
+  const events = drainEvents(state);
+  for (const ev of events) {
+    if (ev.type === 'ammo_pickup') {
+      audio.playAmmoPickup();
+    } else if (ev.type === 'bait_dropped') {
+      audio.playBaitDropped();
+    } else if (ev.type === 'drop_blocked') {
+      audio.playDropBlocked();
+    } else if (ev.type === 'bait_eaten') {
+      audio.playBaitEaten();
+    } else if (ev.type === 'shed_scale') {
+      audio.playShedScale();
+    } else if (ev.type === 'life_lost') {
+      audio.playLifeLost();
+    } else if (ev.type === 'stage_clear') {
+      audio.playStageClear();
+      renderStageClearSummary(ev.summary);
+    } else if (ev.type === 'game_over') {
+      audio.playGameOver();
+      snapshotCapturedForStatus = null;
+      handleGameOverLeaderboard(state);
+    } else if (ev.type === 'returned_to_title') {
+      closeRecordOverlay();
+      snapshotCapturedForStatus = null;
+      lastStaticSplashKey = null;
+      fetchServerLeaderboard();
+    } else if (ev.type === 'upgrade_bought') {
+      audio.playUpgradeBought();
+    } else if (ev.type === 'purchase_failed') {
+      audio.playDropBlocked();
+    } else if (ev.type === 'countdown_tick') {
+      audio.playCountdownTick(false);
+    } else if (ev.type === 'countdown_go') {
+      audio.playCountdownTick(true);
+    }
+  }
+}
+
+function beginNewGame() {
+  audio.getOrCreateContext();
+  snapshotCapturedForStatus = null;
+  shopCursorIndex = 0;
+  shopActionFocus = 'buy';
+  startStage(state, 1, { resetScore: true, countdown: true });
+  audio.playCountdownTick(false);
+  syncOverlays();
+  updateHUD();
+  music.sync(state);
+}
+
+function openShopOverlay() {
+  audio.getOrCreateContext();
+  snapshotCapturedForStatus = null;
+  shopCursorIndex = 0;
+  shopActionFocus = 'buy';
+  openShop(state);
+  syncOverlays();
+  updateHUD();
+  music.sync(state);
+}
+
+function buySelectedShopUpgrade() {
+  if (state.status !== GAME_STATUS.SHOP) return;
+  const items = getShopItemsView(state);
+  const selected = items[shopCursorIndex];
+  if (!selected) return;
+  purchaseUpgrade(state, selected.id);
+  handleEvents();
+  renderShopUI();
+  updateHUD();
+}
+
+function advanceNextStage() {
+  audio.getOrCreateContext();
+  snapshotCapturedForStatus = null;
+  if (state.status === GAME_STATUS.SHOP) {
+    proceedFromShop(state);
+  } else {
+    startStage(state, state.level + 1, { resetScore: false, countdown: true });
+  }
+  audio.playCountdownTick(false);
+  syncOverlays();
+  updateHUD();
+  music.sync(state);
+}
+
+function handlePauseToggle() {
+  if (state.status !== GAME_STATUS.PLAYING && state.status !== GAME_STATUS.PAUSED) {
+    return;
+  }
+  togglePause(state);
+  pauseSector.textContent = `SECTOR ${formatPad(state.level, 2)} · ${state.levelConfig.layoutLabel.toUpperCase()}`;
+  syncOverlays();
+  music.sync(state);
+}
+
+// Keyboard Controls (GDD 6.1)
+const KEY_DIR_MAP = {
+  ArrowUp: 'UP',
+  KeyW: 'UP',
+  ArrowRight: 'RIGHT',
+  KeyD: 'RIGHT',
+  ArrowDown: 'DOWN',
+  KeyS: 'DOWN',
+  ArrowLeft: 'LEFT',
+  KeyA: 'LEFT',
+};
+
+window.addEventListener('keydown', (e) => {
+  if (awaitingLeaderboardEntry) {
+    if (e.code === 'Escape') {
+      e.preventDefault();
+      closeRecordOverlay();
+      syncOverlays();
+    }
+    return;
+  }
+
+  if (state.status === GAME_STATUS.SHOP) {
+    const items = getShopItemsView(state);
+    if (e.code === 'ArrowUp' || e.code === 'KeyW') {
+      e.preventDefault();
+      audio.ensureContext();
+      shopCursorIndex = (shopCursorIndex - 1 + items.length) % items.length;
+      shopActionFocus = 'buy';
+      renderShopUI();
+      return;
+    }
+    if (e.code === 'ArrowDown' || e.code === 'KeyS') {
+      e.preventDefault();
+      audio.ensureContext();
+      shopCursorIndex = (shopCursorIndex + 1) % items.length;
+      shopActionFocus = 'buy';
+      renderShopUI();
+      return;
+    }
+    if (e.code === 'ArrowLeft' || e.code === 'ArrowRight' || e.code === 'Tab') {
+      e.preventDefault();
+      audio.ensureContext();
+      shopActionFocus = shopActionFocus === 'buy' ? 'next' : 'buy';
+      renderShopUI();
+      return;
+    }
+    if (e.code === 'Space' || e.code === 'Enter') {
+      e.preventDefault();
+      audio.ensureContext();
+      if (shopActionFocus === 'next') {
+        advanceNextStage();
+      } else {
+        buySelectedShopUpgrade();
+      }
+      return;
+    }
+  }
+
+  if (KEY_DIR_MAP[e.code]) {
+    e.preventDefault();
+    audio.ensureContext();
+    queueBugDirection(state, KEY_DIR_MAP[e.code]);
+    return;
+  }
+
+  if (e.code === 'Space' || e.code === 'Enter') {
+    e.preventDefault();
+    audio.ensureContext();
+    if (state.status === GAME_STATUS.PLAYING) {
+      triggerDropBait(state);
+      handleEvents();
+      updateHUD();
+    } else if (state.status === GAME_STATUS.TITLE || state.status === GAME_STATUS.GAME_OVER) {
+      beginNewGame();
+    } else if (state.status === GAME_STATUS.STAGE_CLEAR) {
+      openShopOverlay();
+    }
+    return;
+  }
+
+  if (e.code === 'KeyP' || e.code === 'Escape') {
+    e.preventDefault();
+    handlePauseToggle();
+  }
+});
+
+// Tactile Rounded Drop-Bait Buttons & Full-Screen Swipe Steering
+for (const btn of dropBtns) {
+  btn.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    audio.ensureContext();
+    if (state.status === GAME_STATUS.PLAYING) {
+      triggerDropBait(state);
+      handleEvents();
+      updateHUD();
+    }
+  });
+}
+
+// Canvas Tap (Splash Screens) & Swipe Gestures (across entire available screen space)
+let swipeStart = null;
+const SWIPE_THRESHOLD_PX = 16;
+
+function syncLayoutMode() {
+  const mobile = detectBrowserMobileLayout();
+  document.body.classList.toggle('mode-mobile', mobile);
+  document.body.classList.toggle('mode-desktop', !mobile);
+}
+
+syncLayoutMode();
+window.addEventListener('resize', syncLayoutMode);
+if (typeof window.matchMedia === 'function') {
+  const coarseMq = window.matchMedia('(pointer: coarse)');
+  if (coarseMq.addEventListener) {
+    coarseMq.addEventListener('change', syncLayoutMode);
+  }
+}
+
+document.addEventListener('pointerdown', (e) => {
+  if (awaitingLeaderboardEntry) {
+    return;
+  }
+  if (e.target.closest('button, input, a, label, form')) {
+    return;
+  }
+  if (state.status === GAME_STATUS.TITLE || state.status === GAME_STATUS.GAME_OVER) {
+    if (e.target.closest('.lcd-frame')) {
+      e.preventDefault();
+      beginNewGame();
+    }
+    return;
+  }
+  if (state.status !== GAME_STATUS.PLAYING) return;
+  audio.ensureContext();
+  swipeStart = { x: e.clientX, y: e.clientY, pointerId: e.pointerId };
+});
+
+document.addEventListener('pointermove', (e) => {
+  if (!swipeStart || e.pointerId !== swipeStart.pointerId || state.status !== GAME_STATUS.PLAYING) {
+    return;
+  }
+  const dx = e.clientX - swipeStart.x;
+  const dy = e.clientY - swipeStart.y;
+  const dir = resolveSwipeDirection(dx, dy, SWIPE_THRESHOLD_PX);
+  if (!dir) return;
+
+  queueBugDirection(state, dir);
+  swipeStart = { x: e.clientX, y: e.clientY, pointerId: e.pointerId };
+});
+
+document.addEventListener('pointerup', (e) => {
+  if (swipeStart && e.pointerId === swipeStart.pointerId && state.status === GAME_STATUS.PLAYING) {
+    const dir = resolveSwipeDirection(
+      e.clientX - swipeStart.x,
+      e.clientY - swipeStart.y,
+      SWIPE_THRESHOLD_PX
+    );
+    if (dir) {
+      queueBugDirection(state, dir);
+    }
+  }
+  swipeStart = null;
+});
+
+document.addEventListener('pointercancel', () => {
+  swipeStart = null;
+});
+
+// UI Buttons
+btnNextLevel.addEventListener('click', openShopOverlay);
+btnShopBuy.addEventListener('click', buySelectedShopUpgrade);
+btnShopNext.addEventListener('click', advanceNextStage);
+btnResume.addEventListener('click', handlePauseToggle);
+btnRestartPause.addEventListener('click', beginNewGame);
+btnPause.addEventListener('click', handlePauseToggle);
+
+inputPlayerId.addEventListener('input', () => {
+  inputPlayerId.value = sanitizePlayerId(inputPlayerId.value, '');
+});
+
+recordForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (!pendingRecordRun) {
+    closeRecordOverlay();
+    syncOverlays();
+    return;
+  }
+  const defaultBugId = getNextDefaultBugId(cachedRecords.entries);
+  const enteredId = sanitizePlayerId(inputPlayerId.value, defaultBugId);
+  const runToSave = { ...pendingRecordRun, id: enteredId };
+  closeRecordOverlay();
+  syncOverlays();
+  await submitLeaderboardEntry(runToSave);
+  audio.playUpgradeBought();
+});
+
+btnSkipRecord.addEventListener('click', () => {
+  closeRecordOverlay();
+  syncOverlays();
+});
+
+btnPalette.addEventListener('click', () => {
+  currentPalette = currentPalette === 'classic' ? 'backlight' : 'classic';
+  document.body.classList.toggle('theme-backlight', currentPalette === 'backlight');
+  document.body.classList.toggle('theme-classic', currentPalette === 'classic');
+  renderer.setPalette(currentPalette);
+  btnPalette.textContent = currentPalette === 'classic' ? 'LCD:3310' : 'LCD:MINT';
+  lastStaticSplashKey = null;
+});
+
+btnSound.addEventListener('click', () => {
+  audio.setMuted(!audio.muted);
+  btnSound.textContent = audio.muted ? 'SFX:OFF' : 'SFX:ON';
+  if (!audio.muted) {
+    audio.ensureContext();
+    audio.playAmmoPickup();
+  }
+});
+
+btnMusic.addEventListener('click', () => {
+  music.setMuted(!music.muted);
+  btnMusic.textContent = music.muted ? 'BGM:OFF' : 'BGM:ON';
+  if (!music.muted) {
+    audio.getOrCreateContext();
+  }
+  music.sync(state);
+});
+
+// Main Animation Loop
+function loop(now) {
+  const dt = now - lastFrameTime;
+  lastFrameTime = now;
+
+  if (state.status === GAME_STATUS.PLAYING) {
+    lastStaticSplashKey = null;
+    updateGame(state, dt);
+    handleEvents();
+    syncOverlays();
+    updateHUD();
+    music.sync(state);
+  } else if (state.status === GAME_STATUS.GAME_OVER) {
+    if (!awaitingLeaderboardEntry) {
+      const prevStatus = state.status;
+      updateGame(state, dt);
+      if (state.status !== prevStatus) {
+        handleEvents();
+        syncOverlays();
+        updateHUD();
+      }
+    }
+    music.sync(state);
+  } else {
+    music.sync(state);
+  }
+
+  if (snapshotCapturedForStatus !== state.status) {
+    const isStaticSplash =
+      state.status === GAME_STATUS.TITLE || state.status === GAME_STATUS.GAME_OVER;
+    if (isStaticSplash) {
+      const entriesKey = (cachedRecords.entries || [])
+        .map((e) => `${e.id}:${e.level}:${e.bestLength}:${e.score}`)
+        .join(',');
+      const splashKey = `${state.status}:${currentPalette}:${state.level}:${state.levelBestLength}:${state.totalScore}:${entriesKey}`;
+      if (splashKey !== lastStaticSplashKey) {
+        renderer.render(state, now, { records: cachedRecords });
+        lastStaticSplashKey = splashKey;
+      }
+    } else {
+      renderer.render(state, now, { records: cachedRecords });
+    }
+  }
+
+  requestAnimationFrame(loop);
+}
+
+// Initialize Title Screen preview
+startStage(state, 1, { resetScore: true, countdown: false });
+state.status = GAME_STATUS.TITLE;
+syncOverlays();
+updateHUD();
+btnPalette.textContent = 'LCD:3310';
+fetchServerLeaderboard();
+
+// Dev-only deterministic debug hook (completely stripped by Vite in production builds)
+if (import.meta.env.DEV) {
+  import('./debug.js').then(({ attachDebugHook }) => {
+    attachDebugHook({
+      state,
+      syncUI: () => {
+        handleEvents();
+        syncOverlays();
+        updateHUD();
+      },
+      renderNow: () => renderer.render(state, performance.now(), { records: cachedRecords }),
+      onStateReplaced: (updated) => {
+        snapshotCapturedForStatus = null;
+        if (updated.status === GAME_STATUS.PAUSED) {
+          pauseSector.textContent = `SECTOR ${formatPad(updated.level, 2)} · ${updated.levelConfig.layoutLabel.toUpperCase()}`;
+        } else if (updated.status === GAME_STATUS.STAGE_CLEAR && updated.lastClearSummary) {
+          renderStageClearSummary(updated.lastClearSummary);
+        } else if (updated.status === GAME_STATUS.SHOP) {
+          renderShopUI();
+        } else if (updated.status === GAME_STATUS.GAME_OVER) {
+          handleGameOverLeaderboard(updated);
+        }
+      },
+    });
+  });
+}
+
+requestAnimationFrame(loop);
