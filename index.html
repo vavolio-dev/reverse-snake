@@ -12,9 +12,10 @@
       <header class="bezel-top">
         <div class="brand">NOKIA <span>3310-REV</span></div>
         <div class="bezel-actions">
-          <button id="btn-palette" class="bezel-btn" type="button" title="Switch LCD Palette">LCD</button>
-          <button id="btn-sound" class="bezel-btn" type="button" title="Toggle Piezo Sound">SFX:ON</button>
-          <button id="btn-music" class="bezel-btn" type="button" title="Toggle 8-Bit Soundtrack">BGM:ON</button>
+          <button id="btn-palette" class="bezel-btn bezel-icon-btn" type="button" title="Switch LCD Palette" aria-label="Switch LCD Palette"></button>
+          <button id="btn-sound" class="bezel-btn bezel-icon-btn" type="button" title="Toggle Piezo Sound" aria-label="Toggle Piezo Sound"></button>
+          <button id="btn-music" class="bezel-btn bezel-icon-btn" type="button" title="Toggle 8-Bit Soundtrack" aria-label="Toggle 8-Bit Soundtrack"></button>
+          <button id="btn-help" class="bezel-btn bezel-icon-btn" type="button" title="How to Play &amp; Story (?)" aria-label="How to Play"></button>
           <button id="btn-pause" class="bezel-btn" type="button" title="Pause / Resume (P)">PAUSE</button>
         </div>
       </header>
@@ -41,11 +42,13 @@
         <div class="canvas-wrap" id="canvas-wrap">
           <canvas id="game-canvas" width="500" height="500" aria-label="Reverse Snake Game Arena"></canvas>
 
-          <!-- PAUSE OVERLAY -->
-          <div class="lcd-overlay hidden" id="overlay-pause">
-            <div class="overlay-card">
+          <!-- OPAQUE PAUSE OVERLAY (hides board completely to prevent move planning) -->
+          <div class="lcd-overlay opaque-overlay hidden" id="overlay-pause">
+            <div class="overlay-card pause-card">
               <h2>PAUSED</h2>
               <p class="subtitle" id="pause-sector">SECTOR 01</p>
+              <p class="pause-stats" id="pause-stats">LVL 01 · PTS 00000 · LEN 05</p>
+              <p class="pause-hint">PRESS RESUME / P TO CONTINUE</p>
               <div class="overlay-actions">
                 <button id="btn-resume" class="lcd-btn primary" type="button">RESUME</button>
                 <button id="btn-restart-pause" class="lcd-btn" type="button">RESTART</button>
@@ -53,10 +56,38 @@
             </div>
           </div>
 
+          <!-- FIRST-LAUNCH LORE & HOW-TO-PLAY HELP OVERLAY -->
+          <div class="lcd-overlay opaque-overlay hidden" id="overlay-help">
+            <div class="overlay-card help-card">
+              <div class="pixel-badge">HOW TO PLAY · BUG'S REVENGE</div>
+              <p class="help-story">
+                "After years of being helpless Snake food on old Nokia screens, it's finally time for payback. Outsmart the predator and get the Bug's revenge!"
+              </p>
+              <ul class="help-rules">
+                <li><strong>OBJECTIVE:</strong> Force the Snake's head to crash into its own body or tail. Longer snakes earn huge bonus points!</li>
+                <li><strong>LURE ZONE:</strong> Stay inside the dotted ring around the Bug to earn real-time points and arm your throw.</li>
+                <li><strong>BAIT &amp; POISON:</strong> Collect [+] pickups. When the Snake enters your ring, throw bait to trigger a Slow + Dizzy window—then trap it!</li>
+                <li><strong>BUG SHOP:</strong> Spend your points between stages on extra lives, bigger lure rings, stronger throws, and deadlier poison.</li>
+              </ul>
+              <ul class="help-controls help-controls-desktop">
+                <li><strong>STEER:</strong> ARROWS or W A S D (No 180° reverse!)</li>
+                <li><strong>THROW BAIT:</strong> SPACE or ENTER (When Snake is inside ring)</li>
+                <li><strong>PAUSE:</strong> P or ESC</li>
+              </ul>
+              <ul class="help-controls help-controls-mobile">
+                <li><strong>STEER:</strong> SWIPE anywhere on screen (No 180° reverse!)</li>
+                <li><strong>THROW BAIT:</strong> Tap bottom THROW buttons (When Snake is inside ring)</li>
+                <li><strong>PAUSE:</strong> Tap PAUSE on top bar</li>
+              </ul>
+              <div class="overlay-actions">
+                <button id="btn-help-close" class="lcd-btn primary" type="button">[ GOT IT · LET'S ROLL! ]</button>
+              </div>
+            </div>
+          </div>
+
           <!-- STAGE CLEAR OVERLAY -->
           <div class="lcd-overlay hidden" id="overlay-clear">
             <div class="overlay-card clear-card">
-              <div class="pixel-badge" id="clear-stars">★★★</div>
               <h2>STAGE CLEAR!</h2>
               <p class="subtitle">SELF-BITE TRAP EXECUTED</p>
               <div class="snapshot-row">
@@ -116,7 +147,7 @@
         <div class="lcd-status-strip" id="lcd-status-strip">
           <span id="status-mode">HUNTER</span>
           <span id="status-lure">WAIT FOR LURE</span>
-          <span id="status-target">GOAL LEN: 11</span>
+          <span id="status-target">WRAP</span>
         </div>
       </div>
 

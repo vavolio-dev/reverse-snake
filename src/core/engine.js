@@ -456,11 +456,22 @@ export function triggerDropBait(state) {
   return true;
 }
 
+export function pauseGame(state) {
+  if (state.status === GAME_STATUS.PLAYING) {
+    state.status = GAME_STATUS.PAUSED;
+    return true;
+  }
+  return false;
+}
+
 export function togglePause(state) {
   if (state.status === GAME_STATUS.PLAYING) {
     state.status = GAME_STATUS.PAUSED;
   } else if (state.status === GAME_STATUS.PAUSED) {
     state.status = GAME_STATUS.PLAYING;
+    state.countdownRemainingMs = RUN_COUNTDOWN_MS;
+    state.goBannerMs = 0;
+    state.events.push({ type: 'countdown_tick', remainingSec: Math.ceil(RUN_COUNTDOWN_MS / 1000) });
   }
 }
 
@@ -662,7 +673,6 @@ function triggerStageClear(state) {
   const summary = computeStageClearSummary({
     finalLength,
     level: state.level,
-    targetLength: state.levelConfig.targetLength,
     lureTimeMs: state.stageLureTimeMs,
     previousBankedScore: state.bankedScore,
   });
@@ -1009,7 +1019,6 @@ export function applyDebugState(state, patch = {}) {
       state.lastClearSummary = computeStageClearSummary({
         finalLength: len,
         level: state.level,
-        targetLength: state.levelConfig.targetLength,
         lureTimeMs: state.stageLureTimeMs,
         previousBankedScore: state.bankedScore,
       });

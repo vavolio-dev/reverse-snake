@@ -1,4 +1,4 @@
-export const GAME_VERSION = 'v2.5';
+export const GAME_VERSION = 'v2.6';
 export const LEADERBOARD_LIMIT = 5;
 export const PLAYER_ID_MAX_LEN = 5;
 
@@ -98,7 +98,6 @@ export function getLevelConfig(level) {
       closedEdges,
       levelBonus: SCORE_CONFIG.levelBonusBase * 1,
       maxPickups: INITIAL_MAX_PICKUPS,
-      targetLength: 11,
       layout: 'OPEN',
       layoutLabel: 'Open Wrap-Around',
     };
@@ -119,7 +118,6 @@ export function getLevelConfig(level) {
       closedEdges,
       levelBonus: SCORE_CONFIG.levelBonusBase * 2,
       maxPickups: INITIAL_MAX_PICKUPS,
-      targetLength: 14,
       layout: 'OPEN',
       layoutLabel: 'Open Wrap-Around',
     };
@@ -140,7 +138,6 @@ export function getLevelConfig(level) {
       closedEdges,
       levelBonus: SCORE_CONFIG.levelBonusBase * 3,
       maxPickups: INITIAL_MAX_PICKUPS,
-      targetLength: 15,
       layout: 'CENTER_PILLARS',
       layoutLabel: '2 Center Pillars',
     };
@@ -161,7 +158,6 @@ export function getLevelConfig(level) {
       closedEdges,
       levelBonus: SCORE_CONFIG.levelBonusBase * 4,
       maxPickups: 2,
-      targetLength: 15,
       layout: 'CORNER_BRACKETS',
       layoutLabel: '4 Corner L-Brackets',
     };
@@ -182,7 +178,6 @@ export function getLevelConfig(level) {
       closedEdges,
       levelBonus: SCORE_CONFIG.levelBonusBase * 5,
       maxPickups: 2,
-      targetLength: 16,
       layout: 'CENTRAL_CROSS',
       layoutLabel: 'Central Cross Barrier',
     };
@@ -204,7 +199,6 @@ export function getLevelConfig(level) {
     closedEdges,
     levelBonus: SCORE_CONFIG.levelBonusBase * lvl,
     maxPickups: 2,
-    targetLength: Math.min(28, 16 + extra * 2),
     layout: 'PROCEDURAL',
     layoutLabel: closedEdges ? `Closed Sector ${lvl}` : `Endless Sector ${lvl}`,
   };

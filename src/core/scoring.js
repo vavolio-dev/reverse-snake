@@ -17,16 +17,9 @@ export function computeStageClearScore({ finalLength, level, lureTimeMs = 0 }) {
   return computeLureScore(lureTimeMs) + computeLengthScore(finalLength) + computeLevelBonus(level);
 }
 
-export function computeStarRating(finalLength, targetLength) {
-  if (finalLength >= targetLength + 5) return 3;
-  if (finalLength >= targetLength) return 2;
-  return 1;
-}
-
 export function computeStageClearSummary({
   finalLength,
   level,
-  targetLength,
   lureTimeMs = 0,
   previousBankedScore = 0,
 }) {
@@ -35,19 +28,16 @@ export function computeStageClearSummary({
   const levelBonus = computeLevelBonus(level);
   const stageScore = lureScore + lengthScore + levelBonus;
   const totalScore = previousBankedScore + stageScore;
-  const stars = computeStarRating(finalLength, targetLength);
 
   return {
     level,
     finalLength,
-    targetLength,
     lureTimeMs,
     lureScore,
     lengthScore,
     levelBonus,
     stageScore,
     totalScore,
-    stars,
   };
 }
 

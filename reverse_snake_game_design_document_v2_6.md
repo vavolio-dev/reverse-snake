@@ -1,37 +1,40 @@
-# Game Design Document (GDD): Reverse Snake — Version 2.5
+# Game Design Document (GDD): Reverse Snake — Version 2.6
 
-> **Changelog (v2.4 → v2.5):**
-> * **Server-Guarded Leaderboard Anti-Cheat (`leaderboard-guard` Edge Function):** Closed direct client RPC writes to `public.submit_leaderboard_entry` (`service_role` only). All global Top-5 submissions now require a server-issued HMAC-signed run session ticket (`game_runs`), sequential verified stage checkpoints (`1 → 2 → … → N`), real server wall-clock elapsed time floors, `25 × 25` arena physics & bait-growth conservation bounds, exact score verification, and IP-hash rate limiting.
-> * **Client Run Ledger & Production Hardening:** Added a closure-isolated tick ledger (`src/core/integrity.js`) producing a server-nonce-keyed rolling digest that automatically rejects DevTools state edits and debug-hook test sessions, paired with frozen config constants and targeted production bundle obfuscation.
+> **Changelog (v2.5 → v2.6):**
+> * **Removed Stage Goal / Star Rating Mechanic:** Completely stripped the legacy `GOAL LEN` / star-rating target mechanic from the bottom status strip, stage-clear summary, and level progression rules so stages focus purely on surviving, growing the Snake for higher scores, and forcing a tail-bite.
+> * **Opaque Pause Screen & Resume Countdown (`3–2–1–GO!`):** Pausing now completely replaces the playfield canvas with an opaque Nokia LCD pause screen (preventing players from studying the frozen board to cheat turns), and unpausing triggers the standard **`3–2–1–GO!`** ready countdown before resuming simulation ticks.
+> * **First-Launch Story & How-To-Play Help Overlay (`?` Button):** Added a short, punchy revenge backstory ("The Bug's Revenge") paired with clean, icon-free rules on objectives, Lure Radius scoring, bait throwing/poisoning, and **platform-specific controls** (Desktop keyboard vs. Mobile swipe/buttons). Auto-opens once on a player's first launch (`localStorage` flag) and remains accessible anytime via a `?` icon button in the top bar.
+> * **Top Bar Iconography & Splash/Leaderboard Polish:** Replaced top-bar text labels for palette toggle, SFX, and BGM with crisp pixel icons (dual-monitor palette preview icon, speaker SFX icon, music note BGM icon, plus `?` help icon; keeping **`PAUSE`** as text). Enlarged the Title/Game Over splash illustrations, added fancy pixel word-art styling for the **REVERSE SNAKE** title banner, and enlarged the Top-5 Leaderboard with larger typography framed inside a vintage **parchment scroll** pixel border.
 
 ---
 
 ## 1. High Concept & Vision
 * **Genre:** Arcade Action / Reverse-Chase Survival with Roguelite-Lite Progression
 * **Platform:** Web Browser (Responsive for both Desktop and Mobile Touch)
-* **Visual & Audio Direction:** Freely inspired by the classic Nokia 3310 monochrome LCD aesthetic (`#9BBC0F` / `#C7F0D8` greenish backlight background with `#0F380F` / `#1A2B1A` crisp pixel-grid foreground and retro piezo-style Web Audio sound effects), infused with a cartoonish, slightly sarcastic personality on splash screens and character animations.
-* **Elevator Pitch:** A twist on the classic Nokia *Snake* where you play as the **Bug** instead of the snake. Dodge a relentless, growing predator, linger dangerously close to rack up lure points, throw upgraded poisonous bait, and force the snake to eat its own tail—spending your hard-earned points in the between-level shop to build an unstoppable bug.
+* **Visual & Audio Direction:** Freely inspired by the classic Nokia 3310 monochrome LCD aesthetic (`#9BBC0F` / `#C7F0D8` greenish backlight background with `#0F380F` / `#1A2B1A` crisp pixel-grid foreground and retro piezo-style Web Audio sound effects), infused with a cartoonish, slightly sarcastic personality on splash screens, parchment leaderboards, and character animations.
+* **Elevator Pitch:** After years of being helpless Snake food on old Nokia screens, it's finally time for payback. Outsmart the predator, throw upgraded poisonous bait, and get the Bug's revenge by forcing the snake to eat its own tail.
 
 ---
 
 ## 2. Core Gameplay Loop
-0. **Run-Start Countdown (`3–2–1–GO!`):** Every run (every stage start, restart, and life-loss retry) begins with a crisp **`3`-second (`3000 ms`)** ready countdown on the arena (`3 → 2 → 1 → GO!`), freezing movement while letting players read starting positions before Bug/Snake action and the soundtrack begin.
-1. **Evade, Lure & Scavenge:** Control the Bug across a grid arena while the Snake hunts you. Collect spawning **Ammo Pickups** (crumbs/nectar) and deliberately skirt the edge of the Snake's **Lure Radius** to build up proximity score.
-2. **Throw Bait & Break Target Lock:** Once the Snake's head enters the Bug's **Lure Radius**, trigger **Throw Bait** (consumes 1 ammo) to launch a high-priority food item forward along the Bug's movement direction by **Throw Power** cells (bouncing off walls, closed arena borders, Shed Scales, or snake segments if obstructed). With **Multi-Bait** unlocked, up to `2` baits can be active simultaneously.
-3. **Digestion, Dizzy Window & Trap:** Eating Bait lengthens the Snake, permanently increases its base speed, and triggers a **Digestion Slowdown + Dizzy Chance** scaled by the player's **Poison Potency** upgrade. Exploit the Snake's slowed, erratic turns to close a tight loop and force the Snake's head into colliding with its own body.
-4. **Stage Clear & Between-Level Upgrade Shop:** Completing a stage awards Lure Time points, Snake Length points, and a Level Completion Bonus, then opens the **Upgrade Shop** where the player spends accumulated points on permanent run upgrades before entering the next level (with full upgraded lives restored).
+0. **First-Time Story & Help Briefing (`STATE_HELP`):** On a player's very first visit, an opaque Nokia LCD briefing screen introduces the Bug's revenge story, core rules, and device-tailored controls before starting. Players can reopen this screen anytime via the **`?`** button in the top bar.
+1. **Ready Countdown (`3–2–1–GO!`):** Every run (stage start, restart, life-loss retry, and **resuming from Pause**) begins with a **`3`-second (`3000 ms`)** ready countdown on the arena (`3 → 2 → 1 → GO!`), freezing movement while letting players read positions before Bug/Snake action and soundtrack resume.
+2. **Evade, Lure & Scavenge:** Control the Bug across a grid arena while the Snake hunts you. Collect spawning **Ammo Pickups** (crumbs/nectar) and deliberately skirt the edge of the Snake's **Lure Radius** to build up proximity score.
+3. **Throw Bait & Break Target Lock:** Once the Snake's head enters the Bug's **Lure Radius**, trigger **Throw Bait** (consumes 1 ammo) to launch a high-priority food item forward along the Bug's movement direction by **Throw Power** cells (bouncing off walls, closed arena borders, Shed Scales, or snake segments if obstructed). With **Multi-Bait** unlocked, up to `2` baits can be active simultaneously.
+4. **Digestion, Dizzy Window & Trap:** Eating Bait lengthens the Snake, permanently increases its base speed, and triggers a **Digestion Slowdown + Dizzy Chance** scaled by the player's **Poison Potency** upgrade. Exploit the Snake's slowed, erratic turns to close a tight loop and force the Snake's head into colliding with its own body.
+5. **Stage Clear & Between-Level Upgrade Shop:** Completing a stage (at any snake length via fatal self-bite) awards Lure Time points, Snake Length points, and a Level Completion Bonus, then opens the **Upgrade Shop** where the player spends accumulated points on permanent run upgrades before entering the next level (with full upgraded lives restored).
 
 ---
 
 ## 3. Game Objectives, Lives & Scoring System
 
 ### 3.1 Win, Retry & Lose Conditions
-* **Primary Win Condition (Stage Clear):** Force the Snake's head to collide with any segment of its own body.
+* **Primary Win Condition (Stage Clear):** Force the Snake's head to collide with any segment of its own body. *(There is no minimum target length or star-rating goal—longer snakes simply award proportionally higher Length Scores.)*
 * **Life System, Retry & Stage Refill Rule:**
   * Players start a new run with **`1` Life** (`currentLives = 1`, `maxLives = 1`, `maxLivesCap = 3`).
   * Purchasing **Extra Life (`+1 ♥`)** in the Upgrade Shop increases `maxLives` (`1 → 2 → 3`) and refills `currentLives = maxLives`.
   * **New Stage Refill:** Whenever a **new stage** starts after clearing a stage, `currentLives` is restored back to `maxLives` according to the player's current upgrade status.
-  * Colliding with the **Snake's head** or **any segment of the Snake's body** costs `1` life:
+  * Colliding with the **Snake's head**, **any segment of the Snake's body**, or a **Shed Scale** costs `1` life:
     * If **Remaining Lives > 0**: Decrement lives by `1` and **retry the current level** (preserving decremented remaining lives, all purchased shop upgrades, and bankable points).
     * If **Remaining Lives == 0**: Trigger the **Game Over** screen (auto-returning to Title after `30s`).
 
@@ -104,7 +107,6 @@ $$\text{Total Stage Earnings} = \text{Lure Score} + \text{Length Score} + \text{
   Scales smoothly by `-10 ms` per level (`210 ms` on Level 1 → `140 ms` on Level 8 → `130 ms` on Level 9), reaching its **maximum base speed cap of `120 ms` only at Level 10** and remaining capped at `120 ms` for Level 10+.
 * **Growth Acceleration:** Every Bait eaten accelerates the Snake's base tick by `0.965×` (`~3.5%` faster) within the current stage.
 * **Feeding Frenzy Burst:** Temporary `+10%` speed boost (`÷ 1.1`) while chasing an active Bait.
-* **Hard Tick Cap (`MIN_SNAKE_TICK_MS = 100 ms`):** Even under combined Growth Acceleration + Frenzy on Level 10+, the Snake's tick duration never drops below **`100 ms`** (keeping it slower than the Bug's `94 ms` Level 10 tick and preserving smooth readable animation frames).
 * **Post-Bait Digestion Slowdown & Poison/Dizzy Window:**
   * Upon eating a Bait, the Snake enters Digestion for:
     $$\text{Digestion Duration (ms)} = \max\left(200,\; \frac{12000}{\text{Snake Length}}\right)$$
@@ -120,12 +122,8 @@ $$\text{Total Stage Earnings} = \text{Lure Score} + \text{Length Score} + \text{
 ## 6. Between-Level Upgrade Shop Specification (`STATE_SHOP`)
 
 ### 6.1 Flow & Economy Calibration
-* Triggered immediately after dismissing the **Stage Clear** score breakdown screen.
+* Triggered immediately after dismissing the **Stage Clear** score breakdown screen (which displays only Lure Time Bonus, Snake Length Bonus, and Level Clear Bonus—with no star/goal rating).
 * Displays the player's available **Points Wallet (`walletPoints`)** and all **7 Upgrade Items**, ordered strictly from lowest to highest starting price, with enlarged pixel icons (`1.15rem` desktop / `0.95rem` mobile).
-* **Economy Calibration Rules:**
-  1. **Tighter Level 1 Threshold:** Clearing Level 1 at baseline target length `11` (`200 + 550 + 50–100 ≈ 800–850 pts`) is slightly short of **MAX AMMO (`900 PTS`)**, rewarding players who grow to `12+` segments or lure longer before catching the snake.
-  2. **Position-4 Economy:** **BAIT SPAWNS (`1,550 PTS`)** sits cleanly between **LURE RADIUS (`1,450 PTS`)** and **THROW POWER (`1,650 PTS`)**.
-  3. **Strict Step Escalation:** Every additional upgrade within any category costs strictly more than the previous step (`Step 1 < Step 2 < Step 3 ...`).
 
 ### 6.2 Upgrade Catalog & Escalating Pricing Curve (Ordered Lowest to Highest Base Cost)
 
@@ -141,12 +139,12 @@ $$\text{Total Stage Earnings} = \text{Lure Score} + \text{Length Score} + \text{
 
 ---
 
-## 7. Controls, HUD & Splash Screens (Desktop & Mobile)
+## 7. Controls, HUD, Help Screen & Splash Art (Desktop & Mobile)
 
 ### 7.1 Controls & Adaptive Layout
 * **Desktop (`mode-desktop`):**
   * **Scaled Viewport:** Console scales up to **`1.5×`** standard size (`930 px` max width) with bottom on-screen controls removed.
-  * **Gameplay:** `Arrow Keys` or `W / A / S / D` to steer (no 180° reverse); `Spacebar` or `Enter` to throw bait.
+  * **Gameplay:** `Arrow Keys` or `W / A / S / D` to steer (no 180° reverse); `Spacebar` or `Enter` to throw bait; `P` or `Escape` to pause/resume.
 * **Mobile / Touch (`mode-mobile`):**
   * **Full-Height Layout:** Expanded `25 × 25` square LCD stage paired with **two rounded tactile `THROW` buttons** (left & right bottom corners, no directional arrows).
   * **Gameplay:** Swipe gestures (`>= 16 px` in any direction across all available screen space) to steer the Bug (supports continuous chained turns and rapid flicks); tap either rounded **`THROW`** button when armed to throw bait.
@@ -154,25 +152,50 @@ $$\text{Total Stage Earnings} = \text{Lure Score} + \text{Length Score} + \text{
   * **Desktop:** `Up / Down` or `W / S` to highlight items, `Left / Right / Tab` to toggle `[ BUY UPGRADE ]` vs `[ NEXT STAGE > ]`, `Space / Enter` to activate, plus full mouse click / double-click support.
   * **Mobile:** Direct tap on any upgrade row to select/purchase and tap `[ NEXT STAGE > ]` to proceed.
 
-### 7.2 Nokia LCD HUD
-Top status bar separated by a crisp 2px pixel divider:
-* **Left:** Current Level (`LVL 01`), Pixelated 3-Heart Life Counter (showing all `3` maximum slots: `1` filled + `2` empty hearts at run start, scaling up to `3` filled hearts), and Cumulative Score (`00450`)
-* **Center:** Snake Length Counter (`LEN: 14`)
-* **Right:** Ammo Icons (`[●][●][○]` expanding dynamically up to 6 slots)
-* **Bottom Status Strip:** Shows AI state (`HUNTER`, `FRENZY!`, `DIZZY ?`), active Lure/Throw stats (`LURE R:3 · THW:2`), and stage target length (`CLOSED · GOAL: ...` on Level 10+).
+### 7.2 Top Utility Bar & Nokia LCD HUD
+* **Top Utility Bar (Icon-Driven):**
+  * **Palette Toggle Button (Icon):** Two overlapping miniature pixel monitor icons (`[▣][▢]`) previewing the two Nokia LCD color combinations (Classic Green `#9BBC0F` vs. Ice Mint `#C7F0D8`)—highlighting which theme will be activated when clicked.
+  * **SFX Toggle Button (Icon):** Crisp pixel **speaker** icon (with sound waves when active, crossed/muted waves when off).
+  * **BGM Toggle Button (Icon):** Crisp pixel **music note** (`♪` / eighth-note beam) icon (inverted/crossed when muted).
+  * **Help Button (`?`):** Crisp pixel **`?`** button opening the Story & How-To-Play Help overlay (pausing active gameplay safely if opened mid-stage, and triggering the resume countdown on close).
+  * **Pause Button (`PAUSE` / `RESUME`):** Kept explicitly as crisp pixel text (`PAUSE` during active play, `RESUME` while paused).
+* **Arena Status Bar (Top of Canvas):**
+  * **Left:** Current Level (`LVL 01`), Pixelated 3-Heart Life Counter (`1` filled + `2` empty hearts at run start, up to `3` filled hearts), and Cumulative Score (`00450`).
+  * **Center:** Snake Length Counter (`LEN: 14`).
+  * **Right:** Ammo Icons (`[●][●][○]` expanding dynamically up to 6 slots).
+* **Bottom Status Strip (Goal Removed):**
+  * Shows only AI state (`HUNTER`, `FRENZY!`, `DIZZY ?`), active Lure/Throw stats (`LURE R:3 · THW:2`), and border mode (`WRAP` vs. `CLOSED` on Level 10+). All `GOAL LEN` and star indicators are completely removed.
 
-### 7.3 Static 8-Bit Monochrome Splash Screens & Top-5 Leaderboard
-Both splash screens are rendered as **static (non-animated)** 8-bit monochrome graphic illustrations strictly in the Nokia 3310 LCD palette (`#9BBC0F` / `#C7F0D8` screen background, `#0F380F` / `#1A2B1A` crisp pixel art, zero anti-aliasing), with the current version (`v2.5`) shown in the bottom-right corner of the Title Screen and a compact **Top-5 Leaderboard panel** rendered along the bottom edge of both screens:
-1. **Title Screen:** Front-view perspective of a worried-looking cartoon Bug sprinting forward toward the viewer while tossing a piece of bait backward over its shoulder, with a huge, menacing, cobra-like Snake (flared hood, wide-open mouth, visible fangs) lunging after the food in the background, plus the Top-5 leaderboard below the Start prompt.
-2. **Game Over Screen:** Side-view profile of the cobra-like Snake curled up fast asleep with its mouth closed and a smug expression, featuring an opaque bug-sized belly bulge midway along its body and a static **`*BURP!*`** speech bubble, beneath a crisp **`GAME OVER`** header and above the Top-5 leaderboard. If the finished run qualifies for Top 5, an LCD modal prompts the player to enter a **5-character identifier** (`SAVE` / `SKIP`) while pausing the 30-second auto-return timer.
+### 7.3 Opaque Pause Screen & Resume Countdown (`3–2–1–GO!`)
+* **Zero-Transparency Pause Overlay:** When the player pauses (`PAUSE` button, `P`, or `Esc`), the game canvas is **100% replaced** by a solid, opaque LCD panel (`#9BBC0F` / `#C7F0D8` fill with `#0F380F` / `#1A2B1A` pixel framing)—completely hiding the grid, Bug, Snake, and pickups underneath so players cannot pause to plan moves.
+* **Pause Display:** Shows a bold pixel **`PAUSED`** header, current run stats (`LVL`, `SCORE`, `SNAKE LEN`), and a `PRESS RESUME / P TO CONTINUE` prompt.
+* **Mandatory Resume Countdown:** Unpausing transitions into the **`3–2–1–GO!`** countdown (`3000 ms`) over the restored arena before Bug/Snake movement and BGM resume.
 
-### 7.4 Persistent Storage, Anti-Cheat Verification & Concurrent Write Locking
-* **Cloud Static-Host Leaderboard & Edge Gatekeeper (Supabase):** When built with `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY`, the browser client reads Top-5 scores directly from `public.leaderboard_entries` (RLS read-only `SELECT`), while all writes pass through the `leaderboard-guard` Edge Function:
-  1. **Run Session Ticket (`/start`):** Issues a single-use `run_id`, cryptographic `nonce`, and HMAC-SHA256 session token stored in `public.game_runs` (`service_role` only, with per-IP hash rate limiting).
-  2. **Sequential Stage Checkpoints (`/checkpoint`):** Verifies each cleared level (`1 → 2 → … → N`), enforcing real server wall-clock elapsed time floors, bait/pickup/growth conservation, exact stage clear score math, and a rolling integrity digest before rotating the token.
-  3. **Atomic Submission (`/submit`):** Validates final stage length (`≤ 625 - walls`), wall-clock lure score cap, and final digest, atomically consumes the run ticket (`consumed = true`), and invokes `public.submit_leaderboard_entry` (`pg_advisory_xact_lock`, trimmed to Top 5 by `level DESC`, `best_length DESC`, `score DESC`) via `service_role`.
-* **Client Integrity & Build Hardening:** A closure-isolated `RunIntegrityTracker` (`src/core/integrity.js`) mirrors simulation ticks independently of mutable `state` properties (disqualifying tampered runs and `window.__GAME_DEBUG__` sessions), while production builds freeze config tables, strip sourcemaps/console/debugger statements, and obfuscate the integrity and network modules.
-* **Local Node Fallback (`server/leaderboardStore.js`) & Offline Cache:** When Supabase credentials are omitted, `GET`/`POST /api/leaderboard` stores Top-5 entries (`id`, `level`, `bestLength`, `score`, `date`) in `leaderboard.json` protected by an exclusive `.lock` file (`wx` creation + stale-lock recovery + per-file async queue) and atomic temp-file `rename`, falling back to `localStorage` offline.
+### 7.4 First-Launch Lore & How-To-Play Help Overlay (`?`)
+* **Trigger Behavior:** Automatically displayed as an opaque Nokia LCD modal/screen on the player's **very first launch** (persisted via `localStorage` key `reverse_snake_help_seen_v26`), and reopenable at any time via the top-bar **`?`** button.
+* **Streamlined Content Structure (No Section Subheaders or Inline Rule Icons):**
+  1. **Short Revenge Intro:** A punchy 2-line hook about the Bug finally getting payback after years of being eaten in classic Nokia *Snake*.
+  2. **Clean Rules Bullets:** Plain, icon-free bullets explaining **Objective** (force a tail/body self-bite; longer snakes = huge bonus points), **Lure Zone** (stay inside the dotted ring to earn points and arm throws), **Bait & Poison** (collect `[+]` pickups and throw bait to trigger a Slow + Dizzy window), and **Bug Shop** (spend points between stages).
+  3. **Adaptive Controls Block (Device-Specific):**
+     * **Desktop Users:** Displays `ARROWS / WASD` to steer (no 180° U-turns), `SPACE / ENTER` to throw bait, and `P / ESC` to pause.
+     * **Mobile / Touch Users:** Displays `SWIPE ANYWHERE` to steer (no 180° U-turns), `TAP THROW BUTTONS` (bottom corners) when armed to launch bait, and `TAP PAUSE` on the top bar.
+
+### 7.5 Enlarged Splash Screens, Fancy Word-Art Title & Parchment Top-5 Leaderboard
+Both splash screens are rendered in the crisp monochrome Nokia 3310 LCD palette (`#9BBC0F` / `#C7F0D8` background, `#0F380F` / `#1A2B1A` pixel art, zero anti-aliasing) with upgraded proportions and framing:
+1. **Fancy Word-Art Title Banner:**
+   * Replaces plain block lettering with custom **8-bit pixel word-art** for **`REVERSE SNAKE`**: arched/staggered retro arcade lettering with thick pixel drop-shadows, decorative snake-scale/fang flourishes, and a pixel banner ribbon.
+2. **Enlarged Splash Illustrations (Title & Game Over):**
+   * Scaled up (`~25–35%` larger sprite footprint) to fill the upper/middle canvas with richer pixel detail:
+     * **Title Screen:** Larger front-view perspective of the panicked cartoon Bug sprinting forward while tossing bait over its shoulder, pursued by an imposing, oversized cobra-like Snake with flared hood and fangs.
+     * **Game Over Screen:** Larger side-view profile of the smug, sleeping cobra-like Snake curled up with an unmistakable Bug-shaped belly bulge and a crisp **`*BURP!*`** pixel speech bubble beneath a bold **`GAME OVER`** header.
+3. **Larger Parchment-Style Top-5 Leaderboard:**
+   * Enlarged container width/height and stepped-up pixel font size (`1.15×–1.25×` larger) for easy readability on both desktop and mobile screens.
+   * **Parchment Scroll Frame:** Drawn in pure 2-tone monochrome pixel art with rolled top/bottom scroll cylinders, curled parchment corners, subtle notched/aged edges, and a **`TOP 5 LEGENDS`** header etched into the top scroll bar.
+
+### 7.6 Persistent Storage, Anti-Cheat Verification & Concurrent Write Locking
+* **Cloud Static-Host Leaderboard & Edge Gatekeeper (Supabase):** Top-5 scores read from `public.leaderboard_entries` (`SELECT`), while writes flow through `leaderboard-guard` (`/start`, `/checkpoint`, `/submit`) with HMAC-signed session tickets, server wall-clock elapsed time floors, `25 × 25` arena physics validation, and `pg_advisory_xact_lock`.
+* **Client Integrity & Build Hardening:** Closure-isolated `RunIntegrityTracker` (`src/core/integrity.js`) mirrors ticks independently of mutable state, disqualifying DevTools edits and debug sessions.
+* **Local Node Fallback & Offline Cache:** `GET`/`POST /api/leaderboard` with `.lock` + atomic `rename`, falling back to `localStorage` offline.
 
 ---
 
@@ -193,5 +216,6 @@ Both splash screens are rendered as **static (non-animated)** 8-bit monochrome g
 ---
 
 ## 9. Future Backlog / Bonus Modes
+* **Big-Snake Rebalancing Pass:** Tune growth-per-bait scaling, speed acceleration curve, Shed Scale thresholds, and arena breathing room so players can more consistently build epic, screen-filling snakes (`40–80+` segments) without premature soft-locks.
 * **Bonus Stage ("Tactical Baiter" — Option 2):** Periodically between levels, play a puzzle-style bonus stage where the Bug is stationary and the player taps/clicks grid tiles to place a limited queue of baits, steering a fast-moving Snake into its own tail within a move limit.
 * **Shareable "Snake Length" Replay Snapshot:** Displays the final grid state showing the massive coiled snake at the moment of defeat.

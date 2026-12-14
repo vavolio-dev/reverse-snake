@@ -5,6 +5,7 @@ import {
   updateGame,
   queueBugDirection,
   triggerDropBait,
+  pauseGame,
   togglePause,
   canDropBait,
   isSnakeInLureRadius,
@@ -27,6 +28,12 @@ import { RetroMusicSequencer } from './ui/music.js';
 import { renderLivesSvgMarkup } from './ui/hearts.js';
 import { detectBrowserMobileLayout } from './ui/layout.js';
 import {
+  renderHelpIcon,
+  renderMusicIcon,
+  renderPaletteIcon,
+  renderSoundIcon,
+} from './ui/bezelIcons.js';
+import {
   checkpointSupabaseStage,
   fetchSupabaseLeaderboard,
   isSupabaseConfigured,
@@ -35,6 +42,7 @@ import {
 } from './ui/supabaseLeaderboard.js';
 
 const STORAGE_KEY = 'reverse_snake_records_v1';
+const HELP_SEEN_KEY = 'reverse_snake_help_seen_v26';
 const SUPABASE_CONFIG = Object.freeze({
   url: import.meta.env.VITE_SUPABASE_URL || '',
   publishableKey: import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY || '',
@@ -61,10 +69,12 @@ const statusLure = document.getElementById('status-lure');
 const statusTarget = document.getElementById('status-target');
 
 const overlayPause = document.getElementById('overlay-pause');
+const overlayHelp = document.getElementById('overlay-help');
 const overlayClear = document.getElementById('overlay-clear');
 const overlayShop = document.getElementById('overlay-shop');
 const overlayRecord = document.getElementById('overlay-record');
 const pauseSector = document.getElementById('pause-sector');
+const pauseStats = document.getElementById('pause-stats');
 
 const recordDeathReason = document.getElementById('record-death-reason');
 const recordRunSummary = document.getElementById('record-run-summary');
@@ -72,7 +82,6 @@ const recordForm = document.getElementById('record-form');
 const inputPlayerId = document.getElementById('input-player-id');
 const btnSkipRecord = document.getElementById('btn-skip-record');
 
-const clearStars = document.getElementById('clear-stars');
 const clearSnapshot = document.getElementById('clear-snapshot');
 const clearBreakdown = document.getElementById('clear-breakdown');
 
@@ -89,11 +98,13 @@ const mobileSwipeHint = document.getElementById('mobile-swipe-hint');
 
 const btnResume = document.getElementById('btn-resume');
 const btnRestartPause = document.getElementById('btn-restart-pause');
+const btnHelpClose = document.getElementById('btn-help-close');
 const btnNextLevel = document.getElementById('btn-next-level');
 
 const btnPalette = document.getElementById('btn-palette');
 const btnSound = document.getElementById('btn-sound');
 const btnMusic = document.getElementById('btn-music');
+const btnHelp = document.getElementById('btn-help');
 const btnPause = document.getElementById('btn-pause');
 
 let currentPalette = 'classic';
@@ -106,6 +117,8 @@ let shopActionFocus = 'buy';
 let lastLivesRenderedKey = null;
 let awaitingLeaderboardEntry = false;
 let pendingRecordRun = null;
+let helpOverlayOpen = false;
+let helpPausedActiveRun = false;
 let activeRunGeneration = 0;
 let runSessionQueue = Promise.resolve();
 
@@ -321,15 +334,66 @@ async function handleGameOverLeaderboard(targetState) {
   }
 }
 
+function syncBezelIcons() {
+  btnPalette.innerHTML = renderPaletteIcon(currentPalette);
+  btnSound.innerHTML = renderSoundIcon(audio.muted);
+  btnSound.classList.toggle('is-muted', audio.muted);
+  btnMusic.innerHTML = renderMusicIcon(music.muted);
+  btnMusic.classList.toggle('is-muted', music.muted);
+  btnHelp.innerHTML = renderHelpIcon();
+  btnPause.textContent = state.status === GAME_STATUS.PAUSED ? 'RESUME' : 'PAUSE';
+}
+
+function updatePauseDetails() {
+  pauseSector.textContent = `SECTOR ${formatPad(state.level, 2)} · ${state.levelConfig.layoutLabel.toUpperCase()}`;
+  const snakeLen = state.snake.segments.length || state.levelConfig.startLength;
+  pauseStats.textContent = `LVL ${formatPad(state.level, 2)} · PTS ${formatPad(state.totalScore, 5)} · LEN ${formatPad(snakeLen, 2)}`;
+}
+
+function openHelpOverlay() {
+  if (helpOverlayOpen) return;
+  helpPausedActiveRun = state.status === GAME_STATUS.PLAYING;
+  if (helpPausedActiveRun) {
+    pauseGame(state);
+    updatePauseDetails();
+    music.sync(state);
+  }
+  helpOverlayOpen = true;
+  syncOverlays();
+  syncBezelIcons();
+}
+
+function closeHelpOverlay() {
+  if (!helpOverlayOpen) return;
+  helpOverlayOpen = false;
+  try {
+    localStorage.setItem(HELP_SEEN_KEY, '1');
+  } catch {
+    // Ignore storage quota errors
+  }
+  if (helpPausedActiveRun && state.status === GAME_STATUS.PAUSED) {
+    helpPausedActiveRun = false;
+    togglePause(state);
+    audio.playCountdownTick(false);
+    music.sync(state);
+  } else {
+    helpPausedActiveRun = false;
+  }
+  syncOverlays();
+  updateHUD();
+  syncBezelIcons();
+}
+
 function syncOverlays() {
-  overlayPause.classList.toggle('hidden', state.status !== GAME_STATUS.PAUSED);
-  overlayClear.classList.toggle('hidden', state.status !== GAME_STATUS.STAGE_CLEAR);
-  overlayShop.classList.toggle('hidden', state.status !== GAME_STATUS.SHOP);
+  overlayHelp.classList.toggle('hidden', !helpOverlayOpen);
+  overlayPause.classList.toggle('hidden', helpOverlayOpen || state.status !== GAME_STATUS.PAUSED);
+  overlayClear.classList.toggle('hidden', helpOverlayOpen || state.status !== GAME_STATUS.STAGE_CLEAR);
+  overlayShop.classList.toggle('hidden', helpOverlayOpen || state.status !== GAME_STATUS.SHOP);
   if (state.status !== GAME_STATUS.GAME_OVER && awaitingLeaderboardEntry) {
     closeRecordOverlay();
   }
   const isSplash = state.status === GAME_STATUS.TITLE || state.status === GAME_STATUS.GAME_OVER;
-  canvasWrap.classList.toggle('clickable', isSplash && !awaitingLeaderboardEntry);
+  canvasWrap.classList.toggle('clickable', !helpOverlayOpen && isSplash && !awaitingLeaderboardEntry);
   if (state.status === GAME_STATUS.SHOP) {
     renderShopUI();
   }
@@ -445,9 +509,7 @@ function updateHUD() {
     statusLure.classList.remove('armed');
   }
 
-  statusTarget.textContent = state.levelConfig.closedEdges
-    ? `CLOSED · GOAL: ${state.levelConfig.targetLength}`
-    : `GOAL LEN: ${state.levelConfig.targetLength}`;
+  statusTarget.textContent = state.levelConfig.closedEdges ? 'CLOSED' : 'WRAP';
 
   let dropSubText = `LURE ${state.bug.lureRadius}`;
   let hintText = 'SWIPE ANYWHERE TO STEER';
@@ -483,11 +545,10 @@ function captureSnapshot() {
 }
 
 function renderStageClearSummary(summary) {
-  const starIcons = '★'.repeat(summary.stars) + '☆'.repeat(3 - summary.stars);
-  clearStars.textContent = `${starIcons} SECTOR ${formatPad(summary.level, 2)} CLEAR`;
   clearSnapshot.src = captureSnapshot();
   const lureSec = (summary.lureTimeMs / 1000).toFixed(1);
   clearBreakdown.innerHTML = [
+    `SECTOR <strong>${formatPad(summary.level, 2)}</strong> CLEARED!`,
     `LURE TIME (${lureSec}s): <strong>+${summary.lureScore}</strong>`,
     `SNAKE LEN (${summary.finalLength}×50): <strong>+${summary.lengthScore}</strong>`,
     `LVL ${formatPad(summary.level, 2)} BONUS: <strong>+${summary.levelBonus}</strong>`,
@@ -616,16 +677,27 @@ function advanceNextStage() {
 }
 
 function handlePauseToggle() {
+  if (helpOverlayOpen) {
+    closeHelpOverlay();
+    return;
+  }
   if (state.status !== GAME_STATUS.PLAYING && state.status !== GAME_STATUS.PAUSED) {
     return;
   }
+  const wasPaused = state.status === GAME_STATUS.PAUSED;
   togglePause(state);
-  pauseSector.textContent = `SECTOR ${formatPad(state.level, 2)} · ${state.levelConfig.layoutLabel.toUpperCase()}`;
+  if (wasPaused) {
+    audio.playCountdownTick(false);
+  } else {
+    updatePauseDetails();
+  }
   syncOverlays();
+  updateHUD();
+  syncBezelIcons();
   music.sync(state);
 }
 
-// Keyboard Controls (GDD 6.1)
+// Keyboard Controls (GDD 7.1)
 const KEY_DIR_MAP = {
   ArrowUp: 'UP',
   KeyW: 'UP',
@@ -638,6 +710,15 @@ const KEY_DIR_MAP = {
 };
 
 window.addEventListener('keydown', (e) => {
+  if (helpOverlayOpen) {
+    if (e.code === 'Escape' || e.code === 'Enter' || e.code === 'Space') {
+      e.preventDefault();
+      audio.ensureContext();
+      closeHelpOverlay();
+    }
+    return;
+  }
+
   if (awaitingLeaderboardEntry) {
     if (e.code === 'Escape') {
       e.preventDefault();
@@ -745,7 +826,7 @@ if (typeof window.matchMedia === 'function') {
 }
 
 document.addEventListener('pointerdown', (e) => {
-  if (awaitingLeaderboardEntry) {
+  if (helpOverlayOpen || awaitingLeaderboardEntry) {
     return;
   }
   if (e.target.closest('button, input, a, label, form')) {
@@ -800,6 +881,18 @@ btnShopBuy.addEventListener('click', buySelectedShopUpgrade);
 btnShopNext.addEventListener('click', advanceNextStage);
 btnResume.addEventListener('click', handlePauseToggle);
 btnRestartPause.addEventListener('click', beginNewGame);
+btnHelp.addEventListener('click', () => {
+  audio.ensureContext();
+  if (helpOverlayOpen) {
+    closeHelpOverlay();
+  } else {
+    openHelpOverlay();
+  }
+});
+btnHelpClose.addEventListener('click', () => {
+  audio.ensureContext();
+  closeHelpOverlay();
+});
 btnPause.addEventListener('click', handlePauseToggle);
 
 inputPlayerId.addEventListener('input', () => {
@@ -832,13 +925,13 @@ btnPalette.addEventListener('click', () => {
   document.body.classList.toggle('theme-backlight', currentPalette === 'backlight');
   document.body.classList.toggle('theme-classic', currentPalette === 'classic');
   renderer.setPalette(currentPalette);
-  btnPalette.textContent = currentPalette === 'classic' ? 'LCD:3310' : 'LCD:MINT';
+  syncBezelIcons();
   lastStaticSplashKey = null;
 });
 
 btnSound.addEventListener('click', () => {
   audio.setMuted(!audio.muted);
-  btnSound.textContent = audio.muted ? 'SFX:OFF' : 'SFX:ON';
+  syncBezelIcons();
   if (!audio.muted) {
     audio.ensureContext();
     audio.playAmmoPickup();
@@ -847,7 +940,7 @@ btnSound.addEventListener('click', () => {
 
 btnMusic.addEventListener('click', () => {
   music.setMuted(!music.muted);
-  btnMusic.textContent = music.muted ? 'BGM:OFF' : 'BGM:ON';
+  syncBezelIcons();
   if (!music.muted) {
     audio.getOrCreateContext();
   }
@@ -904,9 +997,16 @@ function loop(now) {
 // Initialize Title Screen preview
 startStage(state, 1, { resetScore: true, countdown: false });
 state.status = GAME_STATUS.TITLE;
+try {
+  if (!localStorage.getItem(HELP_SEEN_KEY)) {
+    helpOverlayOpen = true;
+  }
+} catch {
+  // Ignore storage access errors
+}
 syncOverlays();
 updateHUD();
-btnPalette.textContent = 'LCD:3310';
+syncBezelIcons();
 fetchServerLeaderboard();
 
 // Dev-only deterministic debug hook (completely stripped by Vite in production builds)
@@ -923,7 +1023,7 @@ if (import.meta.env.DEV) {
       onStateReplaced: (updated) => {
         snapshotCapturedForStatus = null;
         if (updated.status === GAME_STATUS.PAUSED) {
-          pauseSector.textContent = `SECTOR ${formatPad(updated.level, 2)} · ${updated.levelConfig.layoutLabel.toUpperCase()}`;
+          updatePauseDetails();
         } else if (updated.status === GAME_STATUS.STAGE_CLEAR && updated.lastClearSummary) {
           renderStageClearSummary(updated.lastClearSummary);
         } else if (updated.status === GAME_STATUS.SHOP) {
@@ -931,6 +1031,7 @@ if (import.meta.env.DEV) {
         } else if (updated.status === GAME_STATUS.GAME_OVER) {
           handleGameOverLeaderboard(updated);
         }
+        syncBezelIcons();
       },
     });
   });

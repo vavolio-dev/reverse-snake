@@ -42,7 +42,6 @@ import {
   computeLengthScore,
   computeLevelBonus,
   computeStageClearScore,
-  computeStarRating,
   computeStageClearSummary,
   getNextDefaultBugId,
   mergeHighScoreRecords,
@@ -82,6 +81,12 @@ import {
 } from '../src/core/shop.js';
 import { attachDebugHook } from '../src/debug.js';
 import { renderLivesSvgMarkup } from '../src/ui/hearts.js';
+import {
+  renderHelpIcon,
+  renderMusicIcon,
+  renderPaletteIcon,
+  renderSoundIcon,
+} from '../src/ui/bezelIcons.js';
 import { isMobileLayout } from '../src/ui/layout.js';
 import {
   createRunIntegrityTracker,
@@ -252,17 +257,15 @@ describe('Core Mechanics, Scoring & Win/Loss Conditions', () => {
     expect(computeLengthScore(8)).toBe(400);
     expect(computeLevelBonus(2)).toBe(400);
     expect(state.totalScore).toBe(expectedScore);
-    expect(computeStarRating(10, 14)).toBe(1);
-    expect(computeStarRating(14, 14)).toBe(2);
-    expect(computeStarRating(19, 14)).toBe(3);
 
     const summary = computeStageClearSummary({
       finalLength: 14,
       level: 2,
-      targetLength: 14,
       lureTimeMs: 2000,
       previousBankedScore: 100,
     });
+    expect(summary.stars).toBeUndefined();
+    expect(summary.targetLength).toBeUndefined();
     expect(summary.lureScore).toBe(50);
     expect(summary.lengthScore).toBe(700);
     expect(summary.levelBonus).toBe(400);
@@ -467,6 +470,13 @@ describe('Core Mechanics, Scoring & Win/Loss Conditions', () => {
     expect(state.elapsedMs).toBe(0);
     togglePause(state);
     expect(state.status).toBe(GAME_STATUS.PLAYING);
+    expect(state.countdownRemainingMs).toBe(RUN_COUNTDOWN_MS);
+    fastForward(state, 1, 50);
+    expect(state.elapsedMs).toBe(0);
+    fastForward(state, 2, 50);
+    expect(state.countdownRemainingMs).toBe(0);
+    updateGame(state, 50);
+    expect(state.elapsedMs).toBe(50);
   });
 });
 
@@ -1033,8 +1043,9 @@ describe('Adaptive 8-Bit Soundtrack Profile', () => {
 });
 
 describe('v2.1 Upgrade Shop, Closed Edges, Life Restore & Speed Cap', () => {
-  it('exposes GAME_VERSION v2.5 and enforces ascending base costs with BAIT SPAWNS in position 4', () => {
-    expect(GAME_VERSION).toBe('v2.5');
+  it('exposes GAME_VERSION v2.6 and enforces ascending base costs with BAIT SPAWNS in position 4', () => {
+    expect(GAME_VERSION).toBe('v2.6');
+    expect(getLevelConfig(1).targetLength).toBeUndefined();
     expect(SHOP_CATALOG.map((item) => item.id)).toEqual([
       'maxAmmo',
       'extraLife',
@@ -1118,7 +1129,6 @@ describe('v2.1 Upgrade Shop, Closed Edges, Life Restore & Speed Cap', () => {
     const tenClear = computeStageClearSummary({
       level: 1,
       finalLength: 10,
-      targetLength: 11,
       lureTimeMs: 2000,
     });
     expect(tenClear.stageScore).toBe(750);
@@ -1128,7 +1138,6 @@ describe('v2.1 Upgrade Shop, Closed Edges, Life Restore & Speed Cap', () => {
     const minAmmoClear = computeStageClearSummary({
       level: 1,
       finalLength: 12,
-      targetLength: 11,
       lureTimeMs: 4000,
     });
     expect(minAmmoClear.stageScore).toBe(900);
@@ -1894,5 +1903,17 @@ describe('v2.5 Anti-Cheat Integrity, Physics Plausibility & Tamper Resistance', 
         serverElapsedMs: 12000,
       }).valid
     ).toBe(true);
+  });
+});
+
+describe('v2.6 Bezel Pixel Icons & Goal Removal', () => {
+  it('renders crisp monochrome SVG icons for palette, sound, music, and help', () => {
+    expect(renderPaletteIcon('classic')).toContain('#C7F0D8');
+    expect(renderPaletteIcon('backlight')).toContain('#9BBC0F');
+    expect(renderSoundIcon(false)).toContain('shape-rendering="crispEdges"');
+    expect(renderSoundIcon(true)).toContain('<svg');
+    expect(renderMusicIcon(false)).toContain('<svg');
+    expect(renderMusicIcon(true)).toContain('<svg');
+    expect(renderHelpIcon()).toContain('<svg');
   });
 });

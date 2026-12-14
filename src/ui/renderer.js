@@ -69,6 +69,12 @@ export class NokiaRenderer {
       return;
     }
 
+    if (state.status === GAME_STATUS.PAUSED && !extra.snapshotOnly) {
+      ctx.fillStyle = p.bg;
+      ctx.fillRect(0, 0, width, height);
+      return;
+    }
+
     ctx.fillStyle = p.bg;
     ctx.fillRect(0, 0, width, height);
 
