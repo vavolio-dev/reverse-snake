@@ -1,34 +1,34 @@
-export const GAME_VERSION = 'v2.4';
+export const GAME_VERSION = 'v2.5';
 export const LEADERBOARD_LIMIT = 5;
 export const PLAYER_ID_MAX_LEN = 5;
 
 export const GRID_COLS = 25;
 export const GRID_ROWS = 25;
 
-export const DIRECTIONS = {
-  UP: { dx: 0, dy: -1, name: 'UP' },
-  RIGHT: { dx: 1, dy: 0, name: 'RIGHT' },
-  DOWN: { dx: 0, dy: 1, name: 'DOWN' },
-  LEFT: { dx: -1, dy: 0, name: 'LEFT' },
-};
+export const DIRECTIONS = Object.freeze({
+  UP: Object.freeze({ dx: 0, dy: -1, name: 'UP' }),
+  RIGHT: Object.freeze({ dx: 1, dy: 0, name: 'RIGHT' }),
+  DOWN: Object.freeze({ dx: 0, dy: 1, name: 'DOWN' }),
+  LEFT: Object.freeze({ dx: -1, dy: 0, name: 'LEFT' }),
+});
 
-export const DIR_ORDER = ['UP', 'RIGHT', 'DOWN', 'LEFT'];
+export const DIR_ORDER = Object.freeze(['UP', 'RIGHT', 'DOWN', 'LEFT']);
 
-export const OPPOSITE_DIR = {
+export const OPPOSITE_DIR = Object.freeze({
   UP: 'DOWN',
   DOWN: 'UP',
   LEFT: 'RIGHT',
   RIGHT: 'LEFT',
-};
+});
 
-export const GAME_STATUS = {
+export const GAME_STATUS = Object.freeze({
   TITLE: 'TITLE',
   PLAYING: 'PLAYING',
   PAUSED: 'PAUSED',
   STAGE_CLEAR: 'STAGE_CLEAR',
   SHOP: 'SHOP',
   GAME_OVER: 'GAME_OVER',
-};
+});
 
 export const AMMO_SPAWN_INTERVAL_MS = 3800;
 export const MAX_ACTIVE_PICKUPS_BASE = 3;
@@ -67,11 +67,11 @@ export const RUN_COUNTDOWN_MS = 3000;
 export const GO_BANNER_DURATION_MS = 550;
 export const GAME_OVER_TIMEOUT_MS = 30000;
 
-export const SCORE_CONFIG = {
+export const SCORE_CONFIG = Object.freeze({
   lurePointsPerSecond: 25,
   pointsPerSnakeSegment: 50,
   levelBonusBase: 200,
-};
+});
 
 /**
  * Returns configuration for a given 1-based stage level, matching GDD v2.2 Section 8.

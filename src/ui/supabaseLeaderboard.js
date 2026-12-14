@@ -44,8 +44,12 @@ function buildSupabaseHeaders(publishableKey, hasJsonBody = false) {
   return headers;
 }
 
+function guardEndpoint(config) {
+  return `${trimTrailingSlash(config.url)}/functions/v1/leaderboard-guard`;
+}
+
 /**
- * Fetches the global Top-5 leaderboard from Supabase PostgREST.
+ * Fetches the global Top-5 leaderboard from Supabase PostgREST (read-only public SELECT).
  */
 export async function fetchSupabaseLeaderboard(config, fetchImpl = globalThis.fetch) {
   if (!isSupabaseConfigured(config) || typeof fetchImpl !== 'function') {
@@ -75,30 +79,100 @@ export async function fetchSupabaseLeaderboard(config, fetchImpl = globalThis.fe
 }
 
 /**
- * Atomically submits a run via the advisory-locked Supabase RPC and returns the updated Top-5.
+ * Requests a server-issued HMAC-signed run session ticket and nonce at Level 1 start.
  */
-export async function submitSupabaseLeaderboardEntry(config, entry, fetchImpl = globalThis.fetch) {
+export async function startSupabaseRunSession(config, fetchImpl = globalThis.fetch) {
   if (!isSupabaseConfigured(config) || typeof fetchImpl !== 'function') {
     return null;
   }
-
-  const baseUrl = trimTrailingSlash(config.url);
   const publishableKey = String(config.publishableKey).trim();
-  const endpoint = `${baseUrl}/rest/v1/rpc/submit_leaderboard_entry`;
 
   try {
-    const res = await fetchImpl(endpoint, {
+    const res = await fetchImpl(guardEndpoint(config), {
+      method: 'POST',
+      headers: buildSupabaseHeaders(publishableKey, true),
+      body: JSON.stringify({ action: 'start' }),
+    });
+    if (!res?.ok) return null;
+    const data = await res.json();
+    if (!data?.runId || !data?.nonce || !data?.token) return null;
+    return {
+      runId: String(data.runId),
+      nonce: String(data.nonce),
+      token: String(data.token),
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Records a verified sequential stage-clear checkpoint and rotates the session token.
+ */
+export async function checkpointSupabaseStage(
+  config,
+  checkpointPayload,
+  fetchImpl = globalThis.fetch
+) {
+  if (!isSupabaseConfigured(config) || typeof fetchImpl !== 'function' || !checkpointPayload) {
+    return null;
+  }
+  const publishableKey = String(config.publishableKey).trim();
+
+  try {
+    const res = await fetchImpl(guardEndpoint(config), {
       method: 'POST',
       headers: buildSupabaseHeaders(publishableKey, true),
       body: JSON.stringify({
-        p_player_id: String(entry?.id || ''),
-        p_level: Math.max(1, Math.floor(Number(entry?.level) || 1)),
-        p_best_length: Math.max(1, Math.floor(Number(entry?.bestLength) || 1)),
-        p_score: Math.max(0, Math.floor(Number(entry?.score) || 0)),
+        ...checkpointPayload,
+        action: 'checkpoint',
       }),
     });
     if (!res?.ok) return null;
-    const rows = await res.json();
+    const data = await res.json();
+    if (!data?.ok || !data?.token) return null;
+    return {
+      ok: true,
+      level: Number(data.level) || checkpointPayload.level + 1,
+      token: String(data.token),
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Submits a verified, unconsumed run through the Edge Function gatekeeper and returns the Top-5.
+ */
+export async function submitSupabaseLeaderboardEntry(
+  config,
+  signedSubmissionPayload,
+  fetchImpl = globalThis.fetch
+) {
+  if (
+    !isSupabaseConfigured(config) ||
+    typeof fetchImpl !== 'function' ||
+    !signedSubmissionPayload?.runId ||
+    !signedSubmissionPayload?.token ||
+    !signedSubmissionPayload?.digest
+  ) {
+    return null;
+  }
+
+  const publishableKey = String(config.publishableKey).trim();
+
+  try {
+    const res = await fetchImpl(guardEndpoint(config), {
+      method: 'POST',
+      headers: buildSupabaseHeaders(publishableKey, true),
+      body: JSON.stringify({
+        ...signedSubmissionPayload,
+        action: 'submit',
+      }),
+    });
+    if (!res?.ok) return null;
+    const payload = await res.json();
+    const rows = Array.isArray(payload) ? payload : payload?.entries;
     return mapSupabaseRowsToRecords(rows);
   } catch {
     return null;

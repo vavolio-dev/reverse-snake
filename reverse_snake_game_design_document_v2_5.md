@@ -1,11 +1,8 @@
-# Game Design Document (GDD): Reverse Snake — Version 2.4
+# Game Design Document (GDD): Reverse Snake — Version 2.5
 
-> **Changelog (v2.3 → v2.4):**
-> * **Mobile-First Vertical Stage (`25 × 25` Grid):** Expanded the arena vertically from `25 × 19` (`500 × 380 px`) to **`25 × 25` (`500 × 500 px`)** so portrait phones fill much more vertical space naturally.
-> * **Adaptive Desktop vs. Mobile HUD & Controls:**
->   * **Desktop:** Bottom on-screen controls removed completely; console and pixel graphics scale **`1.5×`** larger (`930 px` max width) on large screens, controlled with `Arrow Keys / WASD` and `Space / Enter`.
->   * **Mobile:** Virtual D-pad arrows removed; Bug direction is steered via **swipe gestures across all available screen space**, and the bottom area holds **two rounded `THROW` buttons** (one left, one right).
-> * **Clearer Death Messaging:** Cause-of-death messages display cleanly inside the retry countdown window, at the top of qualifying leaderboard ID entry cards, and on the Game Over splash screen.
+> **Changelog (v2.4 → v2.5):**
+> * **Server-Guarded Leaderboard Anti-Cheat (`leaderboard-guard` Edge Function):** Closed direct client RPC writes to `public.submit_leaderboard_entry` (`service_role` only). All global Top-5 submissions now require a server-issued HMAC-signed run session ticket (`game_runs`), sequential verified stage checkpoints (`1 → 2 → … → N`), real server wall-clock elapsed time floors, `25 × 25` arena physics & bait-growth conservation bounds, exact score verification, and IP-hash rate limiting.
+> * **Client Run Ledger & Production Hardening:** Added a closure-isolated tick ledger (`src/core/integrity.js`) producing a server-nonce-keyed rolling digest that automatically rejects DevTools state edits and debug-hook test sessions, paired with frozen config constants and targeted production bundle obfuscation.
 
 ---
 
@@ -165,12 +162,16 @@ Top status bar separated by a crisp 2px pixel divider:
 * **Bottom Status Strip:** Shows AI state (`HUNTER`, `FRENZY!`, `DIZZY ?`), active Lure/Throw stats (`LURE R:3 · THW:2`), and stage target length (`CLOSED · GOAL: ...` on Level 10+).
 
 ### 7.3 Static 8-Bit Monochrome Splash Screens & Top-5 Leaderboard
-Both splash screens are rendered as **static (non-animated)** 8-bit monochrome graphic illustrations strictly in the Nokia 3310 LCD palette (`#9BBC0F` / `#C7F0D8` screen background, `#0F380F` / `#1A2B1A` crisp pixel art, zero anti-aliasing), with the current version (`v2.4`) shown in the bottom-right corner of the Title Screen and a compact **Top-5 Leaderboard panel** rendered along the bottom edge of both screens:
+Both splash screens are rendered as **static (non-animated)** 8-bit monochrome graphic illustrations strictly in the Nokia 3310 LCD palette (`#9BBC0F` / `#C7F0D8` screen background, `#0F380F` / `#1A2B1A` crisp pixel art, zero anti-aliasing), with the current version (`v2.5`) shown in the bottom-right corner of the Title Screen and a compact **Top-5 Leaderboard panel** rendered along the bottom edge of both screens:
 1. **Title Screen:** Front-view perspective of a worried-looking cartoon Bug sprinting forward toward the viewer while tossing a piece of bait backward over its shoulder, with a huge, menacing, cobra-like Snake (flared hood, wide-open mouth, visible fangs) lunging after the food in the background, plus the Top-5 leaderboard below the Start prompt.
 2. **Game Over Screen:** Side-view profile of the cobra-like Snake curled up fast asleep with its mouth closed and a smug expression, featuring an opaque bug-sized belly bulge midway along its body and a static **`*BURP!*`** speech bubble, beneath a crisp **`GAME OVER`** header and above the Top-5 leaderboard. If the finished run qualifies for Top 5, an LCD modal prompts the player to enter a **5-character identifier** (`SAVE` / `SKIP`) while pausing the 30-second auto-return timer.
 
-### 7.4 Persistent Storage & Concurrent Write Locking
-* **Cloud Static-Host Leaderboard (Supabase):** When built with `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY`, the browser client reads Top-5 scores directly from Supabase (`public.leaderboard_entries` with RLS read-only `SELECT`) and submits entries via the atomic `public.submit_leaderboard_entry` RPC (`pg_advisory_xact_lock`, ranking strictly by `level DESC`, then `best_length DESC`, `score DESC`, trimming to Top 5) so static hosts (`dist/`) share a persistent global leaderboard without a custom Node server.
+### 7.4 Persistent Storage, Anti-Cheat Verification & Concurrent Write Locking
+* **Cloud Static-Host Leaderboard & Edge Gatekeeper (Supabase):** When built with `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY`, the browser client reads Top-5 scores directly from `public.leaderboard_entries` (RLS read-only `SELECT`), while all writes pass through the `leaderboard-guard` Edge Function:
+  1. **Run Session Ticket (`/start`):** Issues a single-use `run_id`, cryptographic `nonce`, and HMAC-SHA256 session token stored in `public.game_runs` (`service_role` only, with per-IP hash rate limiting).
+  2. **Sequential Stage Checkpoints (`/checkpoint`):** Verifies each cleared level (`1 → 2 → … → N`), enforcing real server wall-clock elapsed time floors, bait/pickup/growth conservation, exact stage clear score math, and a rolling integrity digest before rotating the token.
+  3. **Atomic Submission (`/submit`):** Validates final stage length (`≤ 625 - walls`), wall-clock lure score cap, and final digest, atomically consumes the run ticket (`consumed = true`), and invokes `public.submit_leaderboard_entry` (`pg_advisory_xact_lock`, trimmed to Top 5 by `level DESC`, `best_length DESC`, `score DESC`) via `service_role`.
+* **Client Integrity & Build Hardening:** A closure-isolated `RunIntegrityTracker` (`src/core/integrity.js`) mirrors simulation ticks independently of mutable `state` properties (disqualifying tampered runs and `window.__GAME_DEBUG__` sessions), while production builds freeze config tables, strip sourcemaps/console/debugger statements, and obfuscate the integrity and network modules.
 * **Local Node Fallback (`server/leaderboardStore.js`) & Offline Cache:** When Supabase credentials are omitted, `GET`/`POST /api/leaderboard` stores Top-5 entries (`id`, `level`, `bestLength`, `score`, `date`) in `leaderboard.json` protected by an exclusive `.lock` file (`wx` creation + stale-lock recovery + per-file async queue) and atomic temp-file `rename`, falling back to `localStorage` offline.
 
 ---

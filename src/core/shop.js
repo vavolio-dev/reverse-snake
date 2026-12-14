@@ -11,64 +11,64 @@ import {
   POISON_DIZZY_STEP,
 } from './constants.js';
 
-export const SHOP_CATALOG = [
-  {
+export const SHOP_CATALOG = Object.freeze([
+  Object.freeze({
     id: 'maxAmmo',
     icon: '●',
     name: 'MAX AMMO',
     baseValue: INITIAL_MAX_AMMO,
     maxValue: 6,
-    costs: [900, 1600, 2500],
-  },
-  {
+    costs: Object.freeze([900, 1600, 2500]),
+  }),
+  Object.freeze({
     id: 'extraLife',
     icon: '♥',
     name: 'EXTRA LIFE',
     baseValue: 1,
     maxValue: MAX_LIVES_CAP,
-    costs: [1350, 2700],
-  },
-  {
+    costs: Object.freeze([1350, 2700]),
+  }),
+  Object.freeze({
     id: 'lureRadius',
     icon: '◎',
     name: 'LURE RADIUS',
     baseValue: INITIAL_LURE_RADIUS,
     maxValue: 5,
-    costs: [1450, 2900],
-  },
-  {
+    costs: Object.freeze([1450, 2900]),
+  }),
+  Object.freeze({
     id: 'maxPickups',
     icon: '⊕',
     name: 'BAIT SPAWNS',
     baseValue: INITIAL_MAX_PICKUPS,
     maxValue: 5,
-    costs: [1550, 3050],
-  },
-  {
+    costs: Object.freeze([1550, 3050]),
+  }),
+  Object.freeze({
     id: 'throwPower',
     icon: '»',
     name: 'THROW POWER',
     baseValue: INITIAL_THROW_POWER,
     maxValue: 4,
-    costs: [1650, 3200],
-  },
-  {
+    costs: Object.freeze([1650, 3200]),
+  }),
+  Object.freeze({
     id: 'poisonLevel',
     icon: '☠',
     name: 'POISON BAIT',
     baseValue: 0,
     maxValue: 5,
-    costs: [1800, 2550, 3400, 4350, 5400],
-  },
-  {
+    costs: Object.freeze([1800, 2550, 3400, 4350, 5400]),
+  }),
+  Object.freeze({
     id: 'maxActiveBaits',
     icon: '●●',
     name: 'MULTI-BAIT',
     baseValue: DEFAULT_MAX_ACTIVE_BAITS,
     maxValue: 2,
-    costs: [3000],
-  },
-];
+    costs: Object.freeze([3000]),
+  }),
+]);
 
 export function createDefaultUpgrades({
   maxAmmo = INITIAL_MAX_AMMO,

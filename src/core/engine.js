@@ -64,6 +64,7 @@ export function createGameState({
   poisonLevel = 0,
   lives = DEFAULT_STARTING_LIVES,
   maxLives = null,
+  integrityHooks = null,
 } = {}) {
   const startLives = Math.max(1, Math.floor(lives));
   const resolvedMaxLives = Math.max(startLives, Math.floor(maxLives ?? startLives));
@@ -75,10 +76,11 @@ export function createGameState({
     poisonLevel,
     maxActiveBaits: maxActiveBaits ?? DEFAULT_MAX_ACTIVE_BAITS,
   });
-  return {
+  const state = {
     cols,
     rows,
     rng,
+    debugTainted: false,
     throwPowerOverride: throwPower,
     maxActiveBaitsOverride: maxActiveBaits,
     maxAmmoOverride: maxAmmo,
@@ -147,6 +149,15 @@ export function createGameState({
     lastEndReason: null,
     events: [],
   };
+  if (integrityHooks) {
+    Object.defineProperty(state, '_ih', {
+      value: integrityHooks,
+      enumerable: false,
+      writable: false,
+      configurable: false,
+    });
+  }
+  return state;
 }
 
 function isSolidObstacle(state, tile) {
@@ -314,6 +325,13 @@ export function startStage(
   spawnAmmoPickup(state);
   spawnAmmoPickup(state);
 
+  if (resetScore) {
+    state.debugTainted = false;
+    state._ih?.onRunReset?.(config.level, config.startLength);
+  } else {
+    state._ih?.onStageStart?.(config.level, config.startLength);
+  }
+
   return state;
 }
 
@@ -410,6 +428,7 @@ export function triggerDropBait(state) {
     return false;
   }
   state.bug.ammo -= 1;
+  state._ih?.onBaitThrown?.();
   const result = resolveBaitThrow(state);
   const existing = state.droppedBaits.find((b) => sameTile(b, result.landing));
   if (existing) {
@@ -462,6 +481,7 @@ function isTileBlockedForBug(state, tile) {
 }
 
 export function stepBug(state) {
+  state._ih?.onBugStep?.();
   state.bug.prevX = state.bug.x;
   state.bug.prevY = state.bug.y;
   const wrap = !state.levelConfig?.closedEdges;
@@ -523,6 +543,7 @@ export function stepBug(state) {
     if (pickupIdx !== -1) {
       state.ammoPickups.splice(pickupIdx, 1);
       state.bug.ammo += 1;
+      state._ih?.onAmmoPickup?.();
       state.events.push({ type: 'ammo_pickup', ammo: state.bug.ammo });
     }
   }
@@ -530,6 +551,7 @@ export function stepBug(state) {
 
 export function stepSnake(state) {
   const snake = state.snake;
+  state._ih?.onSnakeStep?.(snake.segments.length);
   snake.prevSegments = snake.segments.map((s) => ({ ...s }));
   const wrap = !state.levelConfig?.closedEdges;
 
@@ -610,6 +632,7 @@ export function stepSnake(state) {
     state.droppedBaits.splice(baitIdx, 1);
     snake.pendingGrowth += state.levelConfig.growthPerBait;
     snake.baitsEaten += 1;
+    state._ih?.onBaitEaten?.(snake.segments.length);
     if (
       state.levelConfig.shedScales &&
       snake.segments.length >= state.levelConfig.shedThresholdLength
@@ -628,6 +651,7 @@ export function stepSnake(state) {
   }
 
   snake.currentTickMs = getEffectiveSnakeTickMs(state);
+  state._ih?.onSnakeLengthObserved?.(snake.segments.length);
   if (snake.segments.length > state.levelBestLength) {
     state.levelBestLength = snake.segments.length;
   }
@@ -1000,6 +1024,8 @@ export function applyDebugState(state, patch = {}) {
     }
   }
 
+  state.debugTainted = true;
+  state._ih?.markTainted?.();
   return state;
 }
 

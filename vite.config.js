@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import JavaScriptObfuscator from 'javascript-obfuscator';
 import { defineConfig } from 'vite';
 import { handleLeaderboardHttp } from './server/leaderboardStore.js';
 
@@ -29,9 +30,64 @@ function leaderboardPlugin() {
   };
 }
 
-export default defineConfig({
+function integrityObfuscationPlugin() {
+  const obfuscatedTargets = [
+    '/src/core/integrity.js',
+    '/src/ui/supabaseLeaderboard.js',
+  ];
+
+  return {
+    name: 'reverse-snake-integrity-obfuscator',
+    apply: 'build',
+    enforce: 'post',
+    transform(code, id) {
+      const normalizedId = id.replace(/\\/g, '/').split('?')[0];
+      if (!obfuscatedTargets.some((suffix) => normalizedId.endsWith(suffix))) {
+        return null;
+      }
+
+      const result = JavaScriptObfuscator.obfuscate(code, {
+        compact: true,
+        target: 'browser-no-eval',
+        renameGlobals: false,
+        identifierNamesGenerator: 'hexadecimal',
+        controlFlowFlattening: true,
+        controlFlowFlatteningThreshold: 0.4,
+        numbersToExpressions: true,
+        simplify: true,
+        stringArray: true,
+        stringArrayRotate: true,
+        stringArrayShuffle: true,
+        stringArrayThreshold: 0.9,
+        stringArrayEncoding: ['base64'],
+        splitStrings: true,
+        splitStringsChunkLength: 6,
+        selfDefending: false,
+        debugProtection: false,
+        unicodeEscapeSequence: false,
+      });
+
+      return {
+        code: result.getObfuscatedCode(),
+        map: null,
+      };
+    },
+  };
+}
+
+export default defineConfig(({ command }) => ({
   base: './',
-  plugins: [leaderboardPlugin()],
+  plugins: [leaderboardPlugin(), integrityObfuscationPlugin()],
+  esbuild:
+    command === 'build'
+      ? {
+          drop: ['console', 'debugger'],
+          legalComments: 'none',
+        }
+      : undefined,
+  build: {
+    sourcemap: false,
+  },
   server: {
     host: '127.0.0.1',
     port: 4173,
@@ -46,4 +102,4 @@ export default defineConfig({
     environment: 'node',
     include: ['tests/**/*.test.js'],
   },
-});
+}));

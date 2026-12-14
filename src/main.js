@@ -20,22 +20,25 @@ import {
   qualifiesForLeaderboard,
   sanitizePlayerId,
 } from './core/scoring.js';
+import { createRunIntegrityTracker } from './core/integrity.js';
 import { NokiaRenderer } from './ui/renderer.js';
 import { RetroAudio } from './ui/audio.js';
 import { RetroMusicSequencer } from './ui/music.js';
 import { renderLivesSvgMarkup } from './ui/hearts.js';
 import { detectBrowserMobileLayout } from './ui/layout.js';
 import {
+  checkpointSupabaseStage,
   fetchSupabaseLeaderboard,
   isSupabaseConfigured,
+  startSupabaseRunSession,
   submitSupabaseLeaderboardEntry,
 } from './ui/supabaseLeaderboard.js';
 
 const STORAGE_KEY = 'reverse_snake_records_v1';
-const SUPABASE_CONFIG = {
+const SUPABASE_CONFIG = Object.freeze({
   url: import.meta.env.VITE_SUPABASE_URL || '',
   publishableKey: import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY || '',
-};
+});
 
 const canvas = document.getElementById('game-canvas');
 const canvasWrap = document.getElementById('canvas-wrap');
@@ -43,7 +46,8 @@ const lcdFrame = document.querySelector('.lcd-frame');
 const renderer = new NokiaRenderer(canvas, 'classic');
 const audio = new RetroAudio();
 const music = new RetroMusicSequencer(() => audio.getOrCreateContext());
-const state = createGameState();
+const runTracker = createRunIntegrityTracker();
+const state = createGameState({ integrityHooks: runTracker });
 
 // DOM elements
 const hudLevel = document.getElementById('hud-level');
@@ -102,6 +106,20 @@ let shopActionFocus = 'buy';
 let lastLivesRenderedKey = null;
 let awaitingLeaderboardEntry = false;
 let pendingRecordRun = null;
+let activeRunGeneration = 0;
+let runSessionQueue = Promise.resolve();
+
+function enqueueRunSessionTask(generation, taskFn) {
+  runSessionQueue = runSessionQueue
+    .then(async () => {
+      if (generation !== activeRunGeneration) return;
+      await taskFn();
+    })
+    .catch(() => {
+      // Network/offline failures degrade smoothly without interrupting gameplay
+    });
+  return runSessionQueue;
+}
 
 async function fetchServerLeaderboard() {
   if (isSupabaseConfigured(SUPABASE_CONFIG)) {
@@ -155,18 +173,33 @@ async function submitLeaderboardEntry(entry) {
   };
 
   if (isSupabaseConfigured(SUPABASE_CONFIG)) {
-    const cloudRecords = await submitSupabaseLeaderboardEntry(SUPABASE_CONFIG, payload);
-    if (cloudRecords && Array.isArray(cloudRecords.entries)) {
-      cachedRecords = cloudRecords;
-      try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(cachedRecords));
-      } catch {
-        // Ignore storage quota errors
+    if (state.debugTainted) {
+      return saveRecord(payload.score, payload.level, payload.bestLength, payload.id);
+    }
+    await runSessionQueue;
+    const signedRequest = entry.sealedFinal?.buildSignedSubmission(cleanId);
+    if (signedRequest) {
+      const cloudRecords = await submitSupabaseLeaderboardEntry(SUPABASE_CONFIG, signedRequest);
+      if (cloudRecords && Array.isArray(cloudRecords.entries)) {
+        cachedRecords = cloudRecords;
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(cachedRecords));
+        } catch {
+          // Ignore storage quota errors
+        }
+        lastStaticSplashKey = null;
+        return cachedRecords;
       }
+    }
+    if (runTracker.isTainted()) {
       lastStaticSplashKey = null;
       return cachedRecords;
     }
-    return saveRecord(payload.score, payload.level, payload.bestLength, payload.id);
+    if (!runTracker.getSession()) {
+      return saveRecord(payload.score, payload.level, payload.bestLength, payload.id);
+    }
+    lastStaticSplashKey = null;
+    return cachedRecords;
   }
 
   try {
@@ -264,14 +297,25 @@ function closeRecordOverlay() {
 }
 
 async function handleGameOverLeaderboard(targetState) {
+  const sealedFinal = runTracker.sealGameOver({
+    level: targetState.level,
+    bestLength: targetState.levelBestLength ?? targetState.bestSnakeLength,
+    totalScore: targetState.totalScore,
+    stageLureTimeMs: targetState.stageLureTimeMs,
+    debugTainted: Boolean(targetState.debugTainted),
+  });
   const run = {
     level: targetState.level,
     bestLength: targetState.levelBestLength ?? targetState.bestSnakeLength,
     score: targetState.totalScore,
     reason: targetState.lastEndReason || '',
+    sealedFinal,
   };
   await fetchServerLeaderboard();
   if (state.status !== GAME_STATUS.GAME_OVER) return;
+  if (!targetState.debugTainted && runTracker.isTainted() && isSupabaseConfigured(SUPABASE_CONFIG)) {
+    return;
+  }
   if (qualifiesForLeaderboard(cachedRecords.entries, run)) {
     openRecordOverlay(run);
   }
@@ -472,6 +516,26 @@ function handleEvents() {
     } else if (ev.type === 'stage_clear') {
       audio.playStageClear();
       renderStageClearSummary(ev.summary);
+      const sealedStage = runTracker.sealStageClear({
+        level: ev.summary.level,
+        finalLength: ev.summary.finalLength,
+        stageScore: ev.summary.stageScore,
+        lureTimeMs: ev.summary.lureTimeMs,
+        debugTainted: Boolean(state.debugTainted),
+      });
+      if (sealedStage && isSupabaseConfigured(SUPABASE_CONFIG) && !state.debugTainted) {
+        const gen = activeRunGeneration;
+        enqueueRunSessionTask(gen, async () => {
+          const reqPayload = sealedStage.buildSignedRequest();
+          if (!reqPayload) return;
+          const res = await checkpointSupabaseStage(SUPABASE_CONFIG, reqPayload);
+          if (res?.token && gen === activeRunGeneration) {
+            runTracker.updateToken(res.token);
+          } else if (!res && gen === activeRunGeneration) {
+            runTracker.markTainted();
+          }
+        });
+      }
     } else if (ev.type === 'game_over') {
       audio.playGameOver();
       snapshotCapturedForStatus = null;
@@ -498,7 +562,17 @@ function beginNewGame() {
   snapshotCapturedForStatus = null;
   shopCursorIndex = 0;
   shopActionFocus = 'buy';
+  activeRunGeneration += 1;
+  const gen = activeRunGeneration;
   startStage(state, 1, { resetScore: true, countdown: true });
+  if (isSupabaseConfigured(SUPABASE_CONFIG)) {
+    enqueueRunSessionTask(gen, async () => {
+      const session = await startSupabaseRunSession(SUPABASE_CONFIG);
+      if (session && gen === activeRunGeneration) {
+        runTracker.attachSession(session);
+      }
+    });
+  }
   audio.playCountdownTick(false);
   syncOverlays();
   updateHUD();
