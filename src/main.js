@@ -23,6 +23,7 @@ import {
 } from './core/scoring.js';
 import { createRunIntegrityTracker } from './core/integrity.js';
 import { NokiaRenderer } from './ui/renderer.js';
+import { TITLE_ANIM_FRAME_MS, GAMEOVER_ANIM_FRAME_MS } from './ui/splashArt.js';
 import { RetroAudio } from './ui/audio.js';
 import { RetroMusicSequencer } from './ui/music.js';
 import { renderLivesSvgMarkup } from './ui/hearts.js';
@@ -1156,7 +1157,10 @@ function loop(now) {
       const entriesKey = (cachedRecords.entries || [])
         .map((e) => `${e.id}:${e.level}:${e.bestLength}:${e.score}:${e.availablePoints || 0}`)
         .join(',');
-      const splashKey = `${state.status}:${currentPalette}:${state.level}:${state.levelBestLength}:${state.totalScore}:${entriesKey}`;
+      const animPeriod =
+        state.status === GAME_STATUS.TITLE ? TITLE_ANIM_FRAME_MS : GAMEOVER_ANIM_FRAME_MS;
+      const animFrame = Math.floor(Math.max(0, now) / animPeriod) % 2;
+      const splashKey = `${state.status}:${animFrame}:${currentPalette}:${state.level}:${state.levelBestLength}:${state.totalScore}:${entriesKey}`;
       if (splashKey !== lastStaticSplashKey) {
         renderer.render(state, now, { records: cachedRecords });
         lastStaticSplashKey = splashKey;
