@@ -106,7 +106,13 @@ import {
   startSupabaseRunSession,
   submitSupabaseLeaderboardEntry,
 } from '../src/ui/supabaseLeaderboard.js';
-import { TITLE_ART, GAMEOVER_ART, decodeRleGrid } from '../src/ui/splashData.js';
+import {
+  TITLE_ART,
+  TITLE_ART_FRAME2,
+  GAMEOVER_ART,
+  GAMEOVER_ART_FRAME2,
+  decodeRleGrid,
+} from '../src/ui/splashData.js';
 import {
   PATTERN_STEPS,
   LAYER1_BASS,
@@ -994,8 +1000,8 @@ describe('GDD v1.3 Upgrades: Currency Scoring & Life Retry System', () => {
     expect(state.events.some((e) => e.type === 'returned_to_title')).toBe(true);
   });
 
-  it('decodes static 8-bit splash pixel maps cleanly to valid 5-shade Nokia indices', () => {
-    for (const art of [TITLE_ART, GAMEOVER_ART]) {
+  it('decodes 2-frame 8-bit splash pixel maps cleanly to valid 5-shade Nokia indices', () => {
+    for (const art of [TITLE_ART, TITLE_ART_FRAME2, GAMEOVER_ART, GAMEOVER_ART_FRAME2]) {
       expect(art.w).toBe(220);
       expect(art.h).toBe(114);
       const pixels = decodeRleGrid(art);

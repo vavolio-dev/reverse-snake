@@ -1,5 +1,14 @@
 import { GAME_VERSION } from '../core/constants.js';
-import { TITLE_ART, GAMEOVER_ART, decodeRleGrid } from './splashData.js';
+import {
+  TITLE_ART,
+  TITLE_ART_FRAME2,
+  GAMEOVER_ART,
+  GAMEOVER_ART_FRAME2,
+  decodeRleGrid,
+} from './splashData.js';
+
+export const TITLE_ANIM_FRAME_MS = 650;
+export const GAMEOVER_ANIM_FRAME_MS = 2600;
 
 // Crisp 5x7 monochrome pixel-matrix glyphs for Nokia 3310 banners
 const FONT_5X7 = {
@@ -59,18 +68,42 @@ function getTrimmedBounds(key, art) {
   return bounds;
 }
 
+function getSharedBounds(cacheKey, entries) {
+  if (boundsCache.has(cacheKey)) {
+    return boundsCache.get(cacheKey);
+  }
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -1;
+  let maxY = -1;
+  for (const { key, art } of entries) {
+    const b = getTrimmedBounds(key, art);
+    if (b.x < minX) minX = b.x;
+    if (b.y < minY) minY = b.y;
+    if (b.x + b.w - 1 > maxX) maxX = b.x + b.w - 1;
+    if (b.y + b.h - 1 > maxY) maxY = b.y + b.h - 1;
+  }
+  const fallback = entries[0]?.art || { w: 220, h: 114 };
+  const bounds =
+    maxX >= minX && maxY >= minY
+      ? { x: minX, y: minY, w: maxX - minX + 1, h: maxY - minY + 1 }
+      : { x: 0, y: 0, w: fallback.w, h: fallback.h };
+  boundsCache.set(cacheKey, bounds);
+  return bounds;
+}
+
 function getPaletteShades(p) {
   return [p.bg, p.hi || p.bg, p.bgMid, p.mid, p.fg];
 }
 
-function getCachedArtSurface(key, art, p) {
-  const cacheKey = `${key}:trimmed:${p.bg}:${p.fg}`;
+function getCachedArtSurface(key, art, p, bounds = null) {
+  const b = bounds || getTrimmedBounds(key, art);
+  const cacheKey = `${key}:${b.x},${b.y},${b.w},${b.h}:${p.bg}:${p.fg}`;
   if (surfaceCache.has(cacheKey)) {
     return surfaceCache.get(cacheKey);
   }
 
   const grid = getDecodedArt(key, art);
-  const b = getTrimmedBounds(key, art);
   const shades = getPaletteShades(p);
 
   if (typeof document !== 'undefined') {
@@ -94,15 +127,15 @@ function getCachedArtSurface(key, art, p) {
   return null;
 }
 
-function drawEnlargedArtLayer(ctx, key, art, centerX, topY, targetBoxW, targetBoxH, p) {
-  const b = getTrimmedBounds(key, art);
+function drawEnlargedArtLayer(ctx, key, art, centerX, topY, targetBoxW, targetBoxH, p, sharedBounds = null) {
+  const b = sharedBounds || getTrimmedBounds(key, art);
   const scale = Math.min(targetBoxW / b.w, targetBoxH / b.h);
   const dstW = Math.round(b.w * scale);
   const dstH = Math.round(b.h * scale);
   const dstX = Math.round(centerX - dstW / 2);
   const dstY = Math.round(topY + (targetBoxH - dstH) / 2);
 
-  const surface = getCachedArtSurface(key, art, p);
+  const surface = getCachedArtSurface(key, art, p, b);
   if (surface) {
     const prevSmoothing = ctx.imageSmoothingEnabled;
     ctx.imageSmoothingEnabled = false;
@@ -383,13 +416,21 @@ function computeSplashVerticalMetrics(height) {
 }
 
 /**
- * Static 8-bit monochrome Title Splash Screen (enlarged Bug & Snake + fancy word-art + parchment Top-5).
+ * Minimal 2-frame 8-bit monochrome Title Splash Screen (enlarged Bug & Snake + fancy word-art + parchment Top-5).
  */
-export function drawTitleSplash(ctx, width, height, state, records, p) {
+export function drawTitleSplash(ctx, width, height, state, records, p, nowMs = 0) {
   drawBackgroundGrid(ctx, width, height, p);
   const m = computeSplashVerticalMetrics(height);
 
-  drawEnlargedArtLayer(ctx, 'title', TITLE_ART, width / 2, m.artY, width - 38, m.artH, p);
+  const frameIdx = Math.floor(Math.max(0, nowMs) / TITLE_ANIM_FRAME_MS) % 2;
+  const titleBounds = getSharedBounds('title_shared', [
+    { key: 'title', art: TITLE_ART },
+    { key: 'title_f2', art: TITLE_ART_FRAME2 },
+  ]);
+  const artKey = frameIdx === 0 ? 'title' : 'title_f2';
+  const artData = frameIdx === 0 ? TITLE_ART : TITLE_ART_FRAME2;
+
+  drawEnlargedArtLayer(ctx, artKey, artData, width / 2, m.artY, width - 38, m.artH, p, titleBounds);
   drawFancyWordArtTitle(ctx, width, p, m.bannerY);
 
   drawStaticPromptBox(ctx, 'PRESS START / TAP TO PLAY', width, m.promptY, p, m.promptH);
@@ -402,13 +443,21 @@ export function drawTitleSplash(ctx, width, height, state, records, p) {
 }
 
 /**
- * Static 8-bit monochrome Game Over Splash Screen (enlarged sleeping Snake + *BURP!* + parchment Top-5).
+ * Slow 2-frame 8-bit monochrome Game Over Splash Screen (quiet sleeping Snake <-> *BURP!* with puffed cheek).
  */
-export function drawGameOverSplash(ctx, width, height, state, records, p) {
+export function drawGameOverSplash(ctx, width, height, state, records, p, nowMs = 0) {
   drawBackgroundGrid(ctx, width, height, p);
   const m = computeSplashVerticalMetrics(height);
 
-  drawEnlargedArtLayer(ctx, 'gameover', GAMEOVER_ART, width / 2, m.artY - 6, width - 38, m.artH - 12, p);
+  const frameIdx = Math.floor(Math.max(0, nowMs) / GAMEOVER_ANIM_FRAME_MS) % 2;
+  const gameoverBounds = getSharedBounds('gameover_shared', [
+    { key: 'gameover', art: GAMEOVER_ART },
+    { key: 'gameover_f2', art: GAMEOVER_ART_FRAME2 },
+  ]);
+  const artKey = frameIdx === 0 ? 'gameover' : 'gameover_f2';
+  const artData = frameIdx === 0 ? GAMEOVER_ART : GAMEOVER_ART_FRAME2;
+
+  drawEnlargedArtLayer(ctx, artKey, artData, width / 2, m.artY - 6, width - 38, m.artH - 12, p, gameoverBounds);
   drawStaticBanner(ctx, 'GAME OVER', width, p, m.bannerY, 34);
 
   const deathText = state.lastEndReason || 'GAME OVER';
