@@ -28,9 +28,11 @@ import { RetroMusicSequencer } from './ui/music.js';
 import { renderLivesSvgMarkup } from './ui/hearts.js';
 import { detectBrowserMobileLayout } from './ui/layout.js';
 import {
+  renderHandIcon,
   renderHelpIcon,
   renderMusicIcon,
   renderPaletteIcon,
+  renderPauseIcon,
   renderSoundIcon,
 } from './ui/bezelIcons.js';
 import { HAPTIC_PATTERNS, triggerHaptic } from './ui/haptics.js';
@@ -44,6 +46,7 @@ import {
 
 const STORAGE_KEY = 'reverse_snake_records_v1';
 const HELP_SEEN_KEY = 'reverse_snake_help_seen_v30';
+const HANDEDNESS_KEY = 'reverse_snake_handedness_v1';
 const SUPABASE_CONFIG = Object.freeze({
   url: import.meta.env.VITE_SUPABASE_URL || '',
   publishableKey: import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY || '',
@@ -64,10 +67,6 @@ const hudLives = document.getElementById('hud-lives');
 const hudScore = document.getElementById('hud-score');
 const hudLength = document.getElementById('hud-length');
 const hudAmmo = document.getElementById('hud-ammo');
-
-const statusMode = document.getElementById('status-mode');
-const statusLure = document.getElementById('status-lure');
-const statusTarget = document.getElementById('status-target');
 
 const overlayPause = document.getElementById('overlay-pause');
 const overlayHelp = document.getElementById('overlay-help');
@@ -107,10 +106,12 @@ const btnNextLevel = document.getElementById('btn-next-level');
 const btnPalette = document.getElementById('btn-palette');
 const btnSound = document.getElementById('btn-sound');
 const btnMusic = document.getElementById('btn-music');
+const btnHandedness = document.getElementById('btn-handedness');
 const btnHelp = document.getElementById('btn-help');
 const btnPause = document.getElementById('btn-pause');
 
 let currentPalette = 'classic';
+let handedness = loadHandedness();
 let lastFrameTime = performance.now();
 let snapshotCapturedForStatus = null;
 let lastStaticSplashKey = null;
@@ -268,6 +269,19 @@ async function submitLeaderboardEntry(entry) {
   );
 }
 
+function loadHandedness() {
+  try {
+    return localStorage.getItem(HANDEDNESS_KEY) === 'left' ? 'left' : 'right';
+  } catch {
+    return 'right';
+  }
+}
+
+function syncHandednessClass() {
+  document.body.classList.toggle('handed-left', handedness === 'left');
+  document.body.classList.toggle('handed-right', handedness !== 'left');
+}
+
 function loadRecords() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
@@ -367,8 +381,16 @@ function syncBezelIcons() {
   btnSound.classList.toggle('is-muted', audio.muted);
   btnMusic.innerHTML = renderMusicIcon(music.muted);
   btnMusic.classList.toggle('is-muted', music.muted);
+  if (btnHandedness) {
+    btnHandedness.innerHTML = renderHandIcon(handedness);
+    btnHandedness.title =
+      handedness === 'left'
+        ? 'Left-Handed Layout (75:25) — Tap for Right-Handed (25:75)'
+        : 'Right-Handed Layout (25:75) — Tap for Left-Handed (75:25)';
+  }
   btnHelp.innerHTML = renderHelpIcon();
-  btnPause.textContent = state.status === GAME_STATUS.PAUSED ? 'RESUME' : 'PAUSE';
+  btnPause.innerHTML = renderPauseIcon(state.status === GAME_STATUS.PAUSED);
+  btnPause.title = state.status === GAME_STATUS.PAUSED ? 'Resume (P)' : 'Pause (P)';
 }
 
 function updatePauseDetails() {
@@ -527,34 +549,6 @@ function updateHUD() {
   const inLure = isSnakeInLureRadius(state);
   const countingDown = state.status === GAME_STATUS.PLAYING && state.countdownRemainingMs > 0;
   const ready = !countingDown && canDropBait(state);
-  const isSlowed = state.snake.slowdownRemainingMs > 0;
-
-  if (countingDown) {
-    statusMode.textContent = `READY ${Math.ceil(state.countdownRemainingMs / 1000)}`;
-  } else if (state.snake.isFrenzy) {
-    statusMode.textContent = 'FRENZY!';
-  } else if (isSlowed) {
-    statusMode.textContent = 'DIZZY ?';
-  } else {
-    statusMode.textContent = 'HUNTER';
-  }
-  statusMode.classList.toggle('armed', countingDown || state.snake.isFrenzy || isSlowed);
-
-  if (inLure && state.bug.ammo > 0) {
-    statusLure.textContent = `+LURE! THW:${state.bug.throwPower}`;
-    statusLure.classList.add('armed');
-  } else if (inLure) {
-    statusLure.textContent = `+LURE · NEED [+]`;
-    statusLure.classList.add('armed');
-  } else if (state.bug.ammo <= 0) {
-    statusLure.textContent = 'NEED AMMO [+]';
-    statusLure.classList.remove('armed');
-  } else {
-    statusLure.textContent = `LURE R:${state.bug.lureRadius} · THW:${state.bug.throwPower}`;
-    statusLure.classList.remove('armed');
-  }
-
-  statusTarget.textContent = state.levelConfig.closedEdges ? 'CLOSED' : 'WRAP';
 
   let dropSubText = `LURE ${state.bug.lureRadius}`;
   let hintText = 'DRAG HERE TO STEER';
@@ -1114,6 +1108,20 @@ btnMusic.addEventListener('click', () => {
   music.sync(state);
 });
 
+if (btnHandedness) {
+  btnHandedness.addEventListener('click', () => {
+    handedness = handedness === 'left' ? 'right' : 'left';
+    try {
+      localStorage.setItem(HANDEDNESS_KEY, handedness);
+    } catch {
+      // Ignore storage quota errors
+    }
+    syncHandednessClass();
+    syncBezelIcons();
+    audio.ensureContext();
+  });
+}
+
 // Main Animation Loop
 function loop(now) {
   const dt = now - lastFrameTime;
@@ -1164,6 +1172,7 @@ function loop(now) {
 // Initialize Title Screen preview (First-launch Help triggers on pressing Start in v3.0)
 startStage(state, 1, { resetScore: true, countdown: false });
 state.status = GAME_STATUS.TITLE;
+syncHandednessClass();
 syncOverlays();
 updateHUD();
 syncBezelIcons();

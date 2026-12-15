@@ -15,8 +15,9 @@
           <button id="btn-palette" class="bezel-btn bezel-icon-btn" type="button" title="Switch LCD Palette" aria-label="Switch LCD Palette"></button>
           <button id="btn-sound" class="bezel-btn bezel-icon-btn" type="button" title="Toggle Piezo Sound" aria-label="Toggle Piezo Sound"></button>
           <button id="btn-music" class="bezel-btn bezel-icon-btn" type="button" title="Toggle 8-Bit Soundtrack" aria-label="Toggle 8-Bit Soundtrack"></button>
+          <button id="btn-handedness" class="bezel-btn bezel-icon-btn" type="button" title="Switch Right / Left-Handed Layout" aria-label="Switch Handedness Layout"></button>
           <button id="btn-help" class="bezel-btn bezel-icon-btn" type="button" title="How to Play &amp; Story (?)" aria-label="How to Play"></button>
-          <button id="btn-pause" class="bezel-btn" type="button" title="Pause / Resume (P)">PAUSE</button>
+          <button id="btn-pause" class="bezel-btn bezel-icon-btn" type="button" title="Pause / Resume (P)" aria-label="Pause or Resume"></button>
         </div>
       </header>
 
@@ -75,9 +76,9 @@
                 <li><strong>PAUSE:</strong> P or ESC</li>
               </ul>
               <ul class="help-controls help-controls-mobile">
-                <li><strong>STEER:</strong> SWIPE inside the center SWIPE pad (No 180° reverse!)</li>
-                <li><strong>THROW BAIT:</strong> Tap left/right THROW zones (When Snake is inside ring)</li>
-                <li><strong>PAUSE:</strong> Tap PAUSE on top bar</li>
+                <li><strong>STEER:</strong> SWIPE inside the 75% SWIPE pad (No 180° reverse!)</li>
+                <li><strong>THROW BAIT:</strong> Tap the 25% THROW zone (Flip 25:75 / 75:25 via hand icon)</li>
+                <li><strong>PAUSE:</strong> Tap || on top bar</li>
               </ul>
               <div class="overlay-actions">
                 <button id="btn-help-close" class="lcd-btn primary" type="button">[ GOT IT · LET'S ROLL! ]</button>
@@ -143,22 +144,16 @@
             </div>
           </div>
         </div>
-
-        <div class="lcd-status-strip" id="lcd-status-strip">
-          <span id="status-mode">HUNTER</span>
-          <span id="status-lure">WAIT FOR LURE</span>
-          <span id="status-target">WRAP</span>
-        </div>
       </div>
 
-      <!-- Mobile Bottom 1 : 3 : 1 Touch Deck (THROW | SWIPE | THROW) -->
+      <!-- Mobile Bottom 25 : 75 (Right-Handed) / 75 : 25 (Left-Handed) Touch Deck -->
       <footer class="controls-deck" id="controls-deck">
         <button
-          id="btn-drop-left"
+          id="btn-drop-main"
           class="drop-btn touch-throw-zone"
           type="button"
           disabled
-          aria-label="Throw Bait Left"
+          aria-label="Throw Bait"
         >
           <span class="drop-label">THROW</span>
           <span class="drop-sub">WAIT</span>
@@ -177,16 +172,6 @@
           <span class="mobile-swipe-hint" id="mobile-swipe-hint">DRAG TO STEER</span>
           <div class="swipe-finger-ring hidden" id="swipe-finger-ring" aria-hidden="true"></div>
         </div>
-        <button
-          id="btn-drop-right"
-          class="drop-btn touch-throw-zone"
-          type="button"
-          disabled
-          aria-label="Throw Bait Right"
-        >
-          <span class="drop-label">THROW</span>
-          <span class="drop-sub">WAIT</span>
-        </button>
       </footer>
     </section>
   </main>

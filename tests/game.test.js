@@ -84,9 +84,11 @@ import {
 import { attachDebugHook } from '../src/debug.js';
 import { renderLivesSvgMarkup } from '../src/ui/hearts.js';
 import {
+  renderHandIcon,
   renderHelpIcon,
   renderMusicIcon,
   renderPaletteIcon,
+  renderPauseIcon,
   renderSoundIcon,
 } from '../src/ui/bezelIcons.js';
 import { HAPTIC_PATTERNS, triggerHaptic } from '../src/ui/haptics.js';
@@ -1007,38 +1009,72 @@ describe('GDD v1.3 Upgrades: Currency Scoring & Life Retry System', () => {
 });
 
 describe('Adaptive 8-Bit Soundtrack Profile', () => {
-  it('activates layers progressively by snake length (3x for layer 3) and accelerates BPM', () => {
-    const tL1 = getMusicThresholds(5);
-    expect(tL1).toEqual({ tier2Length: 8, tier3Length: 15 });
-
-    const tL3 = getMusicThresholds(7);
-    expect(tL3).toEqual({ tier2Length: 11, tier3Length: 21 });
+  it('reaches full speed (MAX_MUSIC_BPM) and unlocks all 3 layers only at 25% fill capacity', () => {
+    const t625 = getMusicThresholds(5, 625);
+    expect(t625).toEqual({ tier2Length: 79, tier3Length: 157 });
 
     // Inactive outside PLAYING
-    const paused = computeMusicProfile({ length: 15, startLength: 5, level: 1, status: GAME_STATUS.PAUSED });
+    const paused = computeMusicProfile({
+      length: 157,
+      startLength: 5,
+      level: 1,
+      status: GAME_STATUS.PAUSED,
+      initialAvailableTiles: 625,
+    });
     expect(paused.active).toBe(false);
     expect(paused.layer1).toBe(false);
 
-    // Start of Level 1: relaxing bass only
-    const p1 = computeMusicProfile({ length: 5, startLength: 5, level: 1, status: GAME_STATUS.PLAYING });
+    // Start of Level 1 (~0.8% fill): relaxing bass only, well below full speed
+    const p1 = computeMusicProfile({
+      length: 5,
+      startLength: 5,
+      level: 1,
+      status: GAME_STATUS.PLAYING,
+      initialAvailableTiles: 625,
+    });
     expect(p1.active).toBe(true);
     expect(p1.layer1).toBe(true);
     expect(p1.layer2).toBe(false);
     expect(p1.layer3).toBe(false);
+    expect(p1.bpm).toBeLessThan(120);
 
-    // Moderate growth: high-pitched eerie synth joins, BPM increases
-    const p2 = computeMusicProfile({ length: 8, startLength: 5, level: 1, status: GAME_STATUS.PLAYING });
+    // 12.5% fill (79 segments): eerie synth joins, BPM accelerates halfway, layer3 still off
+    const p2 = computeMusicProfile({
+      length: 79,
+      startLength: 5,
+      level: 1,
+      status: GAME_STATUS.PLAYING,
+      initialAvailableTiles: 625,
+    });
     expect(p2.layer1).toBe(true);
     expect(p2.layer2).toBe(true);
     expect(p2.layer3).toBe(false);
     expect(p2.bpm).toBeGreaterThan(p1.bpm);
+    expect(p2.bpm).toBeLessThan(188);
     expect(p2.stepMs).toBeLessThan(p1.stepMs);
 
-    // 3x initial length: second filling counter-bass kicks in, BPM increases further
-    const p3 = computeMusicProfile({ length: 15, startLength: 5, level: 1, status: GAME_STATUS.PLAYING });
+    // Just below 25% fill (156 segments): not yet full speed or layer3
+    const pAlmost = computeMusicProfile({
+      length: 156,
+      startLength: 5,
+      level: 1,
+      status: GAME_STATUS.PLAYING,
+      initialAvailableTiles: 625,
+    });
+    expect(pAlmost.layer3).toBe(false);
+
+    // 25% fill capacity (157 segments): all 3 instruments kick in at full speed (188 BPM)
+    const p3 = computeMusicProfile({
+      length: 157,
+      startLength: 5,
+      level: 1,
+      status: GAME_STATUS.PLAYING,
+      initialAvailableTiles: 625,
+    });
     expect(p3.layer1).toBe(true);
     expect(p3.layer2).toBe(true);
     expect(p3.layer3).toBe(true);
+    expect(p3.bpm).toBe(188);
     expect(p3.bpm).toBeGreaterThan(p2.bpm);
   });
 
@@ -1925,6 +1961,11 @@ describe('v2.6 Bezel Pixel Icons & Goal Removal', () => {
     expect(renderMusicIcon(false)).toContain('<svg');
     expect(renderMusicIcon(true)).toContain('<svg');
     expect(renderHelpIcon()).toContain('<svg');
+    expect(renderHandIcon('right')).toContain('<svg');
+    expect(renderHandIcon('right')).not.toContain('scale(-1 1)');
+    expect(renderHandIcon('left')).toContain('scale(-1 1)');
+    expect(renderPauseIcon(false)).toContain('<svg');
+    expect(renderPauseIcon(true)).toContain('<svg');
   });
 });
 

@@ -27,11 +27,11 @@ export function midiToHz(midi) {
   return 440 * Math.pow(2, (midi - 69) / 12);
 }
 
-export function getMusicThresholds(startLength) {
-  const base = Math.max(1, Math.floor(startLength));
+export function getMusicThresholds(startLength, initialAvailableTiles = 625) {
+  const avail = Math.max(1, Math.floor(initialAvailableTiles));
   return {
-    tier2Length: Math.round(base * 1.6),
-    tier3Length: base * 3,
+    tier2Length: Math.ceil(avail * 0.125),
+    tier3Length: Math.ceil(avail * 0.25),
   };
 }
 
@@ -40,14 +40,20 @@ export function computeMusicProfile({
   startLength,
   level = 1,
   status = GAME_STATUS.PLAYING,
+  initialAvailableTiles = 625,
 }) {
   const active = status === GAME_STATUS.PLAYING;
   const safeStart = Math.max(1, Math.floor(startLength));
   const safeLen = Math.max(safeStart, Math.floor(length));
-  const growth = Math.max(0, safeLen - safeStart);
-  const { tier2Length, tier3Length } = getMusicThresholds(safeStart);
+  const avail = Math.max(1, Math.floor(initialAvailableTiles));
+  const fillRatio = safeLen / avail;
+  const fillProgress25 = Math.min(1, Math.max(0, fillRatio / 0.25));
+  const { tier2Length, tier3Length } = getMusicThresholds(safeStart, avail);
 
-  const bpm = Math.min(MAX_MUSIC_BPM, Math.round(BASE_MUSIC_BPM + growth * 3.5 + (level - 1) * 4));
+  const bpm = Math.min(
+    MAX_MUSIC_BPM,
+    Math.round(BASE_MUSIC_BPM + fillProgress25 * (MAX_MUSIC_BPM - BASE_MUSIC_BPM))
+  );
   const stepMs = 60000 / (bpm * 4);
 
   return {

@@ -109,6 +109,7 @@ export class RetroMusicSequencer {
       startLength: state.levelConfig.startLength,
       level: state.level,
       status: state.status,
+      initialAvailableTiles: state.initialAvailableTiles,
     });
     this.profile = nextProfile;
 

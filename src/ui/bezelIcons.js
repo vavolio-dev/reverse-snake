@@ -76,3 +76,45 @@ export function renderHelpIcon() {
     <rect x="6" y="10" width="2" height="2" fill="currentColor"/>
   </svg>`;
 }
+
+/**
+ * Renders a crisp pixel hand icon with the thumb on the right ('right', 25:75)
+ * or mirrored on the left ('left', 75:25).
+ */
+export function renderHandIcon(handedness = 'right') {
+  const isLeft = handedness === 'left';
+  const transformAttr = isLeft ? ' transform="translate(16 0) scale(-1 1)"' : '';
+
+  return `<svg width="16" height="14" viewBox="0 0 16 14" shape-rendering="crispEdges" aria-hidden="true">
+    <g${transformAttr}>
+      <rect x="2" y="2" width="2" height="6" fill="currentColor"/>
+      <rect x="4" y="1" width="2" height="7" fill="currentColor"/>
+      <rect x="6" y="1" width="2" height="7" fill="currentColor"/>
+      <rect x="8" y="3" width="2" height="5" fill="currentColor"/>
+      <rect x="2" y="7" width="8" height="5" fill="currentColor"/>
+      <rect x="10" y="6" width="2" height="5" fill="currentColor"/>
+      <rect x="12" y="5" width="2" height="3" fill="currentColor"/>
+      <rect x="4" y="12" width="6" height="1" fill="currentColor"/>
+    </g>
+  </svg>`;
+}
+
+/**
+ * Renders a crisp pixel Pause (||) or Resume (▶) SVG icon.
+ */
+export function renderPauseIcon(isPaused = false) {
+  if (isPaused) {
+    return `<svg width="14" height="14" viewBox="0 0 14 14" shape-rendering="crispEdges" aria-hidden="true">
+      <rect x="3" y="2" width="2" height="10" fill="currentColor"/>
+      <rect x="5" y="3" width="2" height="8" fill="currentColor"/>
+      <rect x="7" y="4" width="2" height="6" fill="currentColor"/>
+      <rect x="9" y="5" width="2" height="4" fill="currentColor"/>
+      <rect x="11" y="6" width="1" height="2" fill="currentColor"/>
+    </svg>`;
+  }
+
+  return `<svg width="14" height="14" viewBox="0 0 14 14" shape-rendering="crispEdges" aria-hidden="true">
+    <rect x="3" y="2" width="3" height="10" fill="currentColor"/>
+    <rect x="8" y="2" width="3" height="10" fill="currentColor"/>
+  </svg>`;
+}
