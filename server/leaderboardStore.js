@@ -120,6 +120,7 @@ export async function recordLeaderboardEntry(filePath, entry, lockOpts) {
         level: Number(entry?.level) || 1,
         bestLength: Number(entry?.bestLength) || 0,
         score: Number(entry?.score) || 0,
+        availablePoints: Number(entry?.availablePoints ?? entry?.walletPoints) || 0,
         date: entry?.date ?? Date.now(),
       };
       const qualified = qualifiesForLeaderboard(current.entries, candidate, LEADERBOARD_LIMIT);

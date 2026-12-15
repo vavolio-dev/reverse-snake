@@ -77,14 +77,14 @@ export function verifyStagePlausibility({
     return { valid: false, reason: 'implausible_bait_economy' };
   }
 
+  const extraSpawns = Math.max(0, pickups - 2);
   if (mode === 'checkpoint') {
     if (snakeSteps < Math.max(1, eaten)) {
       return { valid: false, reason: 'implausible_steps' };
     }
-    const extraSpawns = Math.max(0, pickups - 2);
     const minRequiredMs = Math.max(
       2000,
-      Math.floor(2000 + Math.max(extraSpawns * 3800, snakeSteps * 100) * 0.78)
+      Math.floor(2000 + Math.max(extraSpawns * 3200, snakeSteps * 96) * 0.78)
     );
     if (serverElapsedMs < minRequiredMs) {
       return { valid: false, reason: 'stage_too_fast', minRequiredMs };
@@ -106,10 +106,9 @@ export function verifyStagePlausibility({
   if (snakeSteps < eaten || bugSteps + snakeSteps < 1) {
     return { valid: false, reason: 'implausible_steps' };
   }
-  const extraSpawns = Math.max(0, pickups - 2);
   const minRequiredMs = Math.max(
     1500,
-    Math.floor(1500 + Math.max(extraSpawns * 3800, eaten * 100) * 0.78)
+    Math.floor(1500 + Math.max(extraSpawns * 3200, eaten * 96) * 0.78)
   );
   if (serverElapsedMs < minRequiredMs) {
     return { valid: false, reason: 'run_too_fast', minRequiredMs };
@@ -389,7 +388,14 @@ export function createRunIntegrityTracker() {
       };
     },
 
-    sealGameOver({ level, bestLength, totalScore, stageLureTimeMs, debugTainted = false }) {
+    sealGameOver({
+      level,
+      bestLength,
+      totalScore,
+      availablePoints = 0,
+      stageLureTimeMs,
+      debugTainted = false,
+    }) {
       if (tainted || debugTainted || level !== verifiedLevel) {
         tainted = true;
         return null;
@@ -399,6 +405,7 @@ export function createRunIntegrityTracker() {
       const bounds = getStagePhysicsBounds(level);
       const cleanBestLen = Math.floor(Number(bestLength) || 0);
       const cleanScore = Math.floor(Number(totalScore) || 0);
+      const cleanAvail = Math.max(0, Math.floor(Number(availablePoints) || 0));
       const cleanLureMs = Math.max(0, Math.floor(Number(stageLureTimeMs) || 0));
       const gained = Math.max(0, cleanBestLen - bounds.startLength);
 
@@ -407,6 +414,7 @@ export function createRunIntegrityTracker() {
         cleanBestLen > bestAttempt.peakLength ||
         cleanBestLen > bounds.maxPossibleLength ||
         gained > bestAttempt.eaten * bounds.growthPerBait ||
+        cleanAvail > cleanScore ||
         stageTotalBugSteps + stageTotalSnakeSteps < 1
       ) {
         tainted = true;
@@ -425,12 +433,13 @@ export function createRunIntegrityTracker() {
       const bugSteps = stageTotalBugSteps;
       const snakeSteps = stageTotalSnakeSteps;
 
-      const finalMsg = `FINAL:${level}:${cleanBestLen}:${cleanScore}:${cleanLureMs}:${peakPickups}:${peakThrows}:${peakEaten}:${bugSteps}:${snakeSteps}`;
+      const finalMsg = `FINAL:${level}:${cleanBestLen}:${cleanScore}:${cleanAvail}:${cleanLureMs}:${peakPickups}:${peakThrows}:${peakEaten}:${bugSteps}:${snakeSteps}`;
 
       return {
         level,
         bestLength: cleanBestLen,
         score: cleanScore,
+        availablePoints: cleanAvail,
         finalLureMs: cleanLureMs,
         peakPickups,
         peakThrows,
@@ -448,6 +457,7 @@ export function createRunIntegrityTracker() {
             level,
             bestLength: cleanBestLen,
             score: cleanScore,
+            availablePoints: cleanAvail,
             finalLureMs: cleanLureMs,
             peakPickups,
             peakThrows,

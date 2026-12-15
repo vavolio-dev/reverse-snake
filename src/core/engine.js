@@ -5,9 +5,10 @@ import {
   OPPOSITE_DIR,
   GAME_STATUS,
   AMMO_SPAWN_INTERVAL_MS,
-  GROWTH_ACCEL_FACTOR,
   FRENZY_SPEED_DIVISOR,
   MIN_SNAKE_TICK_MS,
+  SHED_FILL_THRESHOLD,
+  SHED_BAITS_PER_DROP,
   INITIAL_MAX_AMMO,
   INITIAL_LURE_RADIUS,
   INITIAL_MAX_PICKUPS,
@@ -20,6 +21,7 @@ import {
   MAX_DIZZY_CHANCE,
   BAIT_SLOWDOWN_BASE_MS,
   MIN_BAIT_SLOWDOWN_MS,
+  MAX_BAIT_SLOWDOWN_MS,
   RETRY_BANNER_DURATION_MS,
   RUN_COUNTDOWN_MS,
   GO_BANNER_DURATION_MS,
@@ -39,17 +41,33 @@ import { chooseSnakeDirection } from './ai.js';
 import { computeLureScore, computeStageClearSummary } from './scoring.js';
 import { createDefaultUpgrades } from './shop.js';
 
-export function computeEffectiveSlowdownPercent(poisonLevel = 0) {
-  return BAIT_SLOWDOWN_PERCENT + Math.max(0, poisonLevel) * POISON_SLOW_STEP;
+export function computeFillMetrics(state) {
+  const avail = Math.max(1, state.initialAvailableTiles || state.cols * state.rows);
+  const len = state.snake?.segments?.length || state.levelConfig?.startLength || 5;
+  const fillRatio = len / avail;
+  const fillProgress25 = Math.min(1, Math.max(0, fillRatio / 0.25));
+  return { fillRatio, fillProgress25, initialAvailableTiles: avail };
 }
 
-export function computeEffectiveDizzyChance(baseDizzyChance, poisonLevel = 0) {
-  return Math.min(MAX_DIZZY_CHANCE, baseDizzyChance + Math.max(0, poisonLevel) * POISON_DIZZY_STEP);
+export function computeEffectScale(fillProgress25 = 1) {
+  return 0.35 + 0.65 * Math.min(1, Math.max(0, fillProgress25));
+}
+
+export function computeEffectiveSlowdownPercent(poisonLevel = 0, fillProgress25 = 1) {
+  const effectScale = computeEffectScale(fillProgress25);
+  const peak = BAIT_SLOWDOWN_PERCENT + Math.max(0, poisonLevel) * POISON_SLOW_STEP;
+  return effectScale * peak;
+}
+
+export function computeEffectiveDizzyChance(baseDizzyChance, poisonLevel = 0, fillProgress25 = 1) {
+  const effectScale = computeEffectScale(fillProgress25);
+  const peak = Math.min(MAX_DIZZY_CHANCE, baseDizzyChance + Math.max(0, poisonLevel) * POISON_DIZZY_STEP);
+  return effectScale * peak;
 }
 
 export function computeBaitSlowdownMs(snakeLength) {
   const len = Math.max(1, snakeLength);
-  return Math.max(MIN_BAIT_SLOWDOWN_MS, Math.round(BAIT_SLOWDOWN_BASE_MS / len));
+  return Math.max(MIN_BAIT_SLOWDOWN_MS, Math.min(MAX_BAIT_SLOWDOWN_MS, Math.round(BAIT_SLOWDOWN_BASE_MS / len)));
 }
 
 export function createGameState({
@@ -108,6 +126,7 @@ export function createGameState({
     goBannerMs: 0,
     gameOverElapsedMs: 0,
     levelConfig: getLevelConfig(1),
+    initialAvailableTiles: cols * rows,
     walls: new Set(),
     shedScales: new Set(),
     bug: {
@@ -132,6 +151,7 @@ export function createGameState({
       pendingGrowth: 0,
       stageGrowthEarned: 0,
       shedPendingCount: 0,
+      shedBaitsAboveThreshold: 0,
       baitsEaten: 0,
       moveAccumMs: 0,
       currentTickMs: 210,
@@ -268,10 +288,12 @@ export function startStage(
       ? config.startLength
       : Math.max(state.levelBestLength || 0, config.startLength);
   state.walls = buildArenaWalls(config, state.cols, state.rows);
+  state.initialAvailableTiles = Math.max(1, state.cols * state.rows - state.walls.size);
   state.shedScales = new Set();
 
   const cy = Math.floor(state.rows / 2);
   const bugStartX = state.cols - 5;
+  const startStageTick = config.stageStartTickMs ?? config.baseTickMs;
   state.bug = {
     x: bugStartX,
     y: cy,
@@ -285,7 +307,7 @@ export function startStage(
     throwPower: resolvedThrowPower,
     maxActiveBaits: resolvedMaxBaits,
     moveAccumMs: 0,
-    tickMs: Math.max(82, Math.round(config.baseTickMs * 0.78)),
+    tickMs: Math.max(82, Math.round(startStageTick * 0.78)),
   };
 
   const initialSnake = buildInitialSnake(
@@ -303,9 +325,10 @@ export function startStage(
     pendingGrowth: 0,
     stageGrowthEarned: 0,
     shedPendingCount: 0,
+    shedBaitsAboveThreshold: 0,
     baitsEaten: 0,
     moveAccumMs: 0,
-    currentTickMs: config.baseTickMs,
+    currentTickMs: startStageTick,
     isFrenzy: false,
     slowdownRemainingMs: 0,
     slowdownTotalMs: 0,
@@ -475,12 +498,25 @@ export function togglePause(state) {
   }
 }
 
+export function getEffectiveSnakeBaseTickMs(state) {
+  const { fillProgress25 } = computeFillMetrics(state);
+  const startTick = state.levelConfig.stageStartTickMs ?? state.levelConfig.baseTickMs;
+  const maxTick = state.levelConfig.stageMaxTickMs ?? state.levelConfig.baseTickMs;
+  return startTick - fillProgress25 * (startTick - maxTick);
+}
+
+export function getEffectiveBugTickMs(state) {
+  const currentBaseTickMs = getEffectiveSnakeBaseTickMs(state);
+  return Math.max(82, Math.round(currentBaseTickMs * 0.78));
+}
+
 export function getEffectiveSnakeTickMs(state) {
-  const base = state.levelConfig.baseTickMs * Math.pow(GROWTH_ACCEL_FACTOR, state.snake.baitsEaten);
-  const frenzyAdjusted = state.snake.isFrenzy ? base / FRENZY_SPEED_DIVISOR : base;
+  const { fillProgress25 } = computeFillMetrics(state);
+  const currentBaseTickMs = getEffectiveSnakeBaseTickMs(state);
+  const frenzyAdjusted = state.snake.isFrenzy ? currentBaseTickMs / FRENZY_SPEED_DIVISOR : currentBaseTickMs;
   const clampedBase = Math.max(MIN_SNAKE_TICK_MS, frenzyAdjusted);
   if (state.snake.slowdownRemainingMs > 0) {
-    const slowPct = computeEffectiveSlowdownPercent(state.upgrades?.poisonLevel ?? 0);
+    const slowPct = computeEffectiveSlowdownPercent(state.upgrades?.poisonLevel ?? 0, fillProgress25);
     return clampedBase / (1 - slowPct);
   }
   return clampedBase;
@@ -567,9 +603,11 @@ export function stepSnake(state) {
   const wrap = !state.levelConfig?.closedEdges;
 
   const solidWalls = getSolidObstacleSet(state);
+  const { fillProgress25 } = computeFillMetrics(state);
   const effectiveDizzyChance = computeEffectiveDizzyChance(
     state.levelConfig.dizzyChance,
-    state.upgrades?.poisonLevel ?? 0
+    state.upgrades?.poisonLevel ?? 0,
+    fillProgress25
   );
   const decision = chooseSnakeDirection({
     segments: snake.segments,
@@ -585,6 +623,7 @@ export function stepSnake(state) {
     cols: state.cols,
     rows: state.rows,
     wrap,
+    initialAvailableTiles: state.initialAvailableTiles,
   });
 
   snake.dir = decision.dir;
@@ -644,11 +683,12 @@ export function stepSnake(state) {
     snake.pendingGrowth += state.levelConfig.growthPerBait;
     snake.baitsEaten += 1;
     state._ih?.onBaitEaten?.(snake.segments.length);
-    if (
-      state.levelConfig.shedScales &&
-      snake.segments.length >= state.levelConfig.shedThresholdLength
-    ) {
-      snake.shedPendingCount += 1;
+    const { fillRatio } = computeFillMetrics(state);
+    if (state.levelConfig.shedScales && fillRatio >= SHED_FILL_THRESHOLD) {
+      snake.shedBaitsAboveThreshold = (snake.shedBaitsAboveThreshold || 0) + 1;
+      if (snake.shedBaitsAboveThreshold % SHED_BAITS_PER_DROP === 0) {
+        snake.shedPendingCount += 1;
+      }
     }
     snake.isFrenzy = state.droppedBaits.length > 0;
     const slowdownMs = computeBaitSlowdownMs(snake.segments.length);
@@ -662,6 +702,7 @@ export function stepSnake(state) {
   }
 
   snake.currentTickMs = getEffectiveSnakeTickMs(state);
+  state.bug.tickMs = getEffectiveBugTickMs(state);
   state._ih?.onSnakeLengthObserved?.(snake.segments.length);
   if (snake.segments.length > state.levelBestLength) {
     state.levelBestLength = snake.segments.length;
@@ -810,6 +851,7 @@ export function updateGame(state, dtMs) {
     spawnAmmoPickup(state);
   }
 
+  state.bug.tickMs = getEffectiveBugTickMs(state);
   state.bug.moveAccumMs += clampedDt;
   while (
     state.bug.moveAccumMs >= state.bug.tickMs &&
@@ -971,6 +1013,7 @@ export function applyDebugState(state, patch = {}) {
 
   if (Array.isArray(patch.walls)) {
     state.walls = new Set(patch.walls);
+    state.initialAvailableTiles = Math.max(1, state.cols * state.rows - state.walls.size);
   }
   if (Array.isArray(patch.shedScales)) {
     state.shedScales = new Set(patch.shedScales);

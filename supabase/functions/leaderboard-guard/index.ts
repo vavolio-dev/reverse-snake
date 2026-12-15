@@ -60,15 +60,15 @@ export function hashPairHex(seedHex: string, message: string): string {
 
 function getStagePhysics(level: number) {
   const lvl = Math.max(1, Math.floor(level));
-  if (lvl === 1) return { startLength: 5, growthPerBait: 2, maxPossibleLength: 624 };
-  if (lvl === 2) return { startLength: 6, growthPerBait: 2, maxPossibleLength: 624 };
-  if (lvl === 3) return { startLength: 7, growthPerBait: 2, maxPossibleLength: 616 };
-  if (lvl === 4) return { startLength: 8, growthPerBait: 1, maxPossibleLength: 612 };
-  if (lvl === 5) return { startLength: 9, growthPerBait: 1, maxPossibleLength: 615 };
+  if (lvl === 1) return { startLength: 5, growthPerBait: 4, maxPossibleLength: 624 };
+  if (lvl === 2) return { startLength: 6, growthPerBait: 4, maxPossibleLength: 624 };
+  if (lvl === 3) return { startLength: 7, growthPerBait: 4, maxPossibleLength: 616 };
+  if (lvl === 4) return { startLength: 8, growthPerBait: 3, maxPossibleLength: 612 };
+  if (lvl === 5) return { startLength: 9, growthPerBait: 3, maxPossibleLength: 615 };
   const extra = lvl - 6;
   return {
-    startLength: Math.min(20, 10 + extra),
-    growthPerBait: 1,
+    startLength: Math.min(18, 10 + extra),
+    growthPerBait: 3,
     maxPossibleLength: 620,
   };
 }
@@ -303,7 +303,7 @@ Deno.serve(async (req: Request) => {
     const extraSpawns = Math.max(0, pickups - 2);
     const minRequiredMs = Math.max(
       2000,
-      Math.floor(2000 + Math.max(extraSpawns * 3800, snakeSteps * 100) * 0.78),
+      Math.floor(2000 + Math.max(extraSpawns * 3200, snakeSteps * 96) * 0.78),
     );
     if (serverElapsedMs < minRequiredMs) {
       return jsonResponse({ error: "Stage completed unrealistically fast" }, 400, origin);
@@ -313,7 +313,7 @@ Deno.serve(async (req: Request) => {
       return jsonResponse({ error: "Implausible lure duration" }, 400, origin);
     }
 
-    const expectedStageScore = Math.floor((lureTimeMs / 1000) * 25) + finalLength * 50 + 200 * level;
+    const expectedStageScore = Math.floor((lureTimeMs / 1000) * 8) + finalLength * 10 + 250 * level;
     if (Math.abs(stageScore - expectedStageScore) > 1 || stageScore < 0) {
       return jsonResponse({ error: "Stage score mismatch" }, 400, origin);
     }
@@ -377,6 +377,7 @@ Deno.serve(async (req: Request) => {
     const level = toSafeInt(body?.level);
     const bestLength = toSafeInt(body?.bestLength);
     const score = toSafeInt(body?.score);
+    const availablePoints = toSafeInt(body?.availablePoints, 0);
     const finalLureMs = toSafeInt(body?.finalLureMs);
     const peakPickups = toSafeInt(body?.peakPickups);
     const peakThrows = toSafeInt(body?.peakThrows);
@@ -424,7 +425,7 @@ Deno.serve(async (req: Request) => {
     const extraSpawns = Math.max(0, peakPickups - 2);
     const minRequiredMs = Math.max(
       1500,
-      Math.floor(1500 + Math.max(extraSpawns * 3800, peakEaten * 100) * 0.78),
+      Math.floor(1500 + Math.max(extraSpawns * 3200, peakEaten * 96) * 0.78),
     );
     if (serverElapsedMs < minRequiredMs) {
       return jsonResponse({ error: "Run ended unrealistically fast" }, 400, origin);
@@ -434,13 +435,19 @@ Deno.serve(async (req: Request) => {
       return jsonResponse({ error: "Implausible final lure duration" }, 400, origin);
     }
 
-    const expectedTotalScore = run.accumulated_score + Math.floor((finalLureMs / 1000) * 25);
-    if (Math.abs(score - expectedTotalScore) > 1 || score < 0 || score > 500000) {
+    const expectedTotalScore = run.accumulated_score + Math.floor((finalLureMs / 1000) * 8);
+    if (
+      Math.abs(score - expectedTotalScore) > 1 ||
+      score < 0 ||
+      score > 500000 ||
+      availablePoints < 0 ||
+      availablePoints > score
+    ) {
       return jsonResponse({ error: "Final score mismatch" }, 400, origin);
     }
 
     const finalMsg =
-      `FINAL:${level}:${bestLength}:${score}:${finalLureMs}:${peakPickups}:${peakThrows}:${peakEaten}:${bugSteps}:${snakeSteps}`;
+      `FINAL:${level}:${bestLength}:${score}:${availablePoints}:${finalLureMs}:${peakPickups}:${peakThrows}:${peakEaten}:${bugSteps}:${snakeSteps}`;
     const expectedDigest = hashPairHex(run.chain_digest, finalMsg);
     if (!timingSafeEqualStr(digest, expectedDigest)) {
       return jsonResponse({ error: "Final integrity digest mismatch" }, 403, origin);
@@ -467,6 +474,7 @@ Deno.serve(async (req: Request) => {
       p_level: level,
       p_best_length: bestLength,
       p_score: score,
+      p_available_points: availablePoints,
     });
 
     if (rpcErr || !Array.isArray(rows)) {

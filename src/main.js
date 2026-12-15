@@ -33,6 +33,7 @@ import {
   renderPaletteIcon,
   renderSoundIcon,
 } from './ui/bezelIcons.js';
+import { HAPTIC_PATTERNS, triggerHaptic } from './ui/haptics.js';
 import {
   checkpointSupabaseStage,
   fetchSupabaseLeaderboard,
@@ -42,7 +43,7 @@ import {
 } from './ui/supabaseLeaderboard.js';
 
 const STORAGE_KEY = 'reverse_snake_records_v1';
-const HELP_SEEN_KEY = 'reverse_snake_help_seen_v26';
+const HELP_SEEN_KEY = 'reverse_snake_help_seen_v30';
 const SUPABASE_CONFIG = Object.freeze({
   url: import.meta.env.VITE_SUPABASE_URL || '',
   publishableKey: import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY || '',
@@ -94,7 +95,9 @@ const btnShopNext = document.getElementById('btn-shop-next');
 
 const dropBtns = Array.from(document.querySelectorAll('.drop-btn'));
 const dropSubs = Array.from(document.querySelectorAll('.drop-sub'));
+const mobileSwipePad = document.getElementById('mobile-swipe-pad');
 const mobileSwipeHint = document.getElementById('mobile-swipe-hint');
+const swipeFingerRing = document.getElementById('swipe-finger-ring');
 
 const btnResume = document.getElementById('btn-resume');
 const btnRestartPause = document.getElementById('btn-restart-pause');
@@ -119,6 +122,7 @@ let awaitingLeaderboardEntry = false;
 let pendingRecordRun = null;
 let helpOverlayOpen = false;
 let helpPausedActiveRun = false;
+let startGameAfterHelp = false;
 let activeRunGeneration = 0;
 let runSessionQueue = Promise.resolve();
 
@@ -182,12 +186,19 @@ async function submitLeaderboardEntry(entry) {
     level: entry.level,
     bestLength: entry.bestLength,
     score: entry.score,
+    availablePoints: Number(entry.availablePoints) || 0,
     date: Date.now(),
   };
 
   if (isSupabaseConfigured(SUPABASE_CONFIG)) {
     if (state.debugTainted) {
-      return saveRecord(payload.score, payload.level, payload.bestLength, payload.id);
+      return saveRecord(
+        payload.score,
+        payload.level,
+        payload.bestLength,
+        payload.id,
+        payload.availablePoints
+      );
     }
     await runSessionQueue;
     const signedRequest = entry.sealedFinal?.buildSignedSubmission(cleanId);
@@ -209,7 +220,13 @@ async function submitLeaderboardEntry(entry) {
       return cachedRecords;
     }
     if (!runTracker.getSession()) {
-      return saveRecord(payload.score, payload.level, payload.bestLength, payload.id);
+      return saveRecord(
+        payload.score,
+        payload.level,
+        payload.bestLength,
+        payload.id,
+        payload.availablePoints
+      );
     }
     lastStaticSplashKey = null;
     return cachedRecords;
@@ -242,7 +259,13 @@ async function submitLeaderboardEntry(entry) {
     // Fallback to local storage when offline
   }
 
-  return saveRecord(payload.score, payload.level, payload.bestLength, payload.id);
+  return saveRecord(
+    payload.score,
+    payload.level,
+    payload.bestLength,
+    payload.id,
+    payload.availablePoints
+  );
 }
 
 function loadRecords() {
@@ -260,11 +283,12 @@ function loadRecords() {
   }
 }
 
-function saveRecord(score, level, bestLength, id) {
+function saveRecord(score, level, bestLength, id, availablePoints = 0) {
   const defaultId = getNextDefaultBugId(cachedRecords.entries);
   const records = mergeHighScoreRecords(loadRecords(), {
     id: id || defaultId,
     score,
+    availablePoints,
     level,
     bestLength,
   });
@@ -295,7 +319,7 @@ function openRecordOverlay(run) {
   const defaultBugId = getNextDefaultBugId(cachedRecords.entries);
   recordDeathReason.textContent = run.reason || '';
   recordDeathReason.classList.toggle('hidden', !run.reason);
-  recordRunSummary.textContent = `LVL ${formatPad(run.level, 2)} · LEN ${formatPad(run.bestLength, 2)} · PTS ${formatPad(run.score, 5)}`;
+  recordRunSummary.textContent = `LVL ${formatPad(run.level, 2)} · LEN ${formatPad(run.bestLength, 3)} · PTS ${formatPad(run.score, 5)} · WALLET ${formatPad(run.availablePoints || 0, 5)}`;
   overlayRecord.classList.remove('hidden');
   inputPlayerId.placeholder = defaultBugId;
   inputPlayerId.value = '';
@@ -310,10 +334,12 @@ function closeRecordOverlay() {
 }
 
 async function handleGameOverLeaderboard(targetState) {
+  const availablePoints = Math.max(0, Math.floor(Number(targetState.walletPoints) || 0));
   const sealedFinal = runTracker.sealGameOver({
     level: targetState.level,
     bestLength: targetState.levelBestLength ?? targetState.bestSnakeLength,
     totalScore: targetState.totalScore,
+    availablePoints,
     stageLureTimeMs: targetState.stageLureTimeMs,
     debugTainted: Boolean(targetState.debugTainted),
   });
@@ -321,6 +347,7 @@ async function handleGameOverLeaderboard(targetState) {
     level: targetState.level,
     bestLength: targetState.levelBestLength ?? targetState.bestSnakeLength,
     score: targetState.totalScore,
+    availablePoints,
     reason: targetState.lastEndReason || '',
     sealedFinal,
   };
@@ -350,9 +377,18 @@ function updatePauseDetails() {
   pauseStats.textContent = `LVL ${formatPad(state.level, 2)} · PTS ${formatPad(state.totalScore, 5)} · LEN ${formatPad(snakeLen, 2)}`;
 }
 
-function openHelpOverlay() {
+function hasSeenHelp() {
+  try {
+    return Boolean(localStorage.getItem(HELP_SEEN_KEY));
+  } catch {
+    return true;
+  }
+}
+
+function openHelpOverlay({ startAfterClose = false } = {}) {
   if (helpOverlayOpen) return;
-  helpPausedActiveRun = state.status === GAME_STATUS.PLAYING;
+  startGameAfterHelp = startAfterClose;
+  helpPausedActiveRun = !startAfterClose && state.status === GAME_STATUS.PLAYING;
   if (helpPausedActiveRun) {
     pauseGame(state);
     updatePauseDetails();
@@ -371,6 +407,15 @@ function closeHelpOverlay() {
   } catch {
     // Ignore storage quota errors
   }
+  const shouldStartRun = startGameAfterHelp;
+  startGameAfterHelp = false;
+
+  if (shouldStartRun) {
+    helpPausedActiveRun = false;
+    startActualNewGame();
+    return;
+  }
+
   if (helpPausedActiveRun && state.status === GAME_STATUS.PAUSED) {
     helpPausedActiveRun = false;
     togglePause(state);
@@ -512,10 +557,10 @@ function updateHUD() {
   statusTarget.textContent = state.levelConfig.closedEdges ? 'CLOSED' : 'WRAP';
 
   let dropSubText = `LURE ${state.bug.lureRadius}`;
-  let hintText = 'SWIPE ANYWHERE TO STEER';
+  let hintText = 'DRAG HERE TO STEER';
   if (countingDown) {
     dropSubText = `WAIT ${Math.ceil(state.countdownRemainingMs / 1000)}`;
-    hintText = 'SWIPE TO BUFFER TURN';
+    hintText = 'DRAG TO BUFFER TURN';
   } else if (ready) {
     dropSubText = `THW ${state.bug.throwPower}`;
     hintText = 'SNAKE IN LURE · THROW!';
@@ -524,7 +569,7 @@ function updateHUD() {
     hintText = inLure ? '+LURE PTS! FIND [+]' : 'SCAVENGE [+] AMMO';
   } else {
     dropSubText = `R:${state.bug.lureRadius}`;
-    hintText = 'SWIPE ANYWHERE TO STEER';
+    hintText = 'DRAG HERE TO STEER';
   }
 
   for (const btn of dropBtns) {
@@ -550,7 +595,7 @@ function renderStageClearSummary(summary) {
   clearBreakdown.innerHTML = [
     `SECTOR <strong>${formatPad(summary.level, 2)}</strong> CLEARED!`,
     `LURE TIME (${lureSec}s): <strong>+${summary.lureScore}</strong>`,
-    `SNAKE LEN (${summary.finalLength}×50): <strong>+${summary.lengthScore}</strong>`,
+    `SNAKE LEN (${summary.finalLength}×10): <strong>+${summary.lengthScore}</strong>`,
     `LVL ${formatPad(summary.level, 2)} BONUS: <strong>+${summary.levelBonus}</strong>`,
     `STAGE TOTAL: <strong>+${summary.stageScore}</strong>`,
     `SHOP WALLET: <strong>${formatPad(state.walletPoints, 5)} PTS</strong>`,
@@ -564,8 +609,10 @@ function handleEvents() {
   for (const ev of events) {
     if (ev.type === 'ammo_pickup') {
       audio.playAmmoPickup();
+      triggerHaptic(HAPTIC_PATTERNS.AMMO_PICKUP);
     } else if (ev.type === 'bait_dropped') {
       audio.playBaitDropped();
+      triggerHaptic(HAPTIC_PATTERNS.THROW);
     } else if (ev.type === 'drop_blocked') {
       audio.playDropBlocked();
     } else if (ev.type === 'bait_eaten') {
@@ -574,6 +621,7 @@ function handleEvents() {
       audio.playShedScale();
     } else if (ev.type === 'life_lost') {
       audio.playLifeLost();
+      triggerHaptic(HAPTIC_PATTERNS.BUG_DEATH);
     } else if (ev.type === 'stage_clear') {
       audio.playStageClear();
       renderStageClearSummary(ev.summary);
@@ -599,6 +647,7 @@ function handleEvents() {
       }
     } else if (ev.type === 'game_over') {
       audio.playGameOver();
+      triggerHaptic(HAPTIC_PATTERNS.BUG_DEATH);
       snapshotCapturedForStatus = null;
       handleGameOverLeaderboard(state);
     } else if (ev.type === 'returned_to_title') {
@@ -618,7 +667,7 @@ function handleEvents() {
   }
 }
 
-function beginNewGame() {
+function startActualNewGame() {
   audio.getOrCreateContext();
   snapshotCapturedForStatus = null;
   shopCursorIndex = 0;
@@ -638,6 +687,15 @@ function beginNewGame() {
   syncOverlays();
   updateHUD();
   music.sync(state);
+}
+
+function beginNewGame() {
+  audio.getOrCreateContext();
+  if (!hasSeenHelp()) {
+    openHelpOverlay({ startAfterClose: true });
+    return;
+  }
+  startActualNewGame();
 }
 
 function openShopOverlay() {
@@ -806,7 +864,7 @@ for (const btn of dropBtns) {
   });
 }
 
-// Canvas Tap (Splash Screens) & Swipe Gestures (across entire available screen space)
+// Canvas Tap (Splash Screens Only) & Center SWIPE Pad Steering with Finger-Tracking Ring
 let swipeStart = null;
 const SWIPE_THRESHOLD_PX = 16;
 
@@ -825,6 +883,150 @@ if (typeof window.matchMedia === 'function') {
   }
 }
 
+function updateFingerRingPosition(clientX, clientY) {
+  if (!mobileSwipePad || !swipeFingerRing) return;
+  const rect = mobileSwipePad.getBoundingClientRect();
+  const margin = 20;
+  const x = Math.max(margin, Math.min(rect.width - margin, clientX - rect.left));
+  const y = Math.max(margin, Math.min(rect.height - margin, clientY - rect.top));
+  swipeFingerRing.style.left = `${Math.round(x)}px`;
+  swipeFingerRing.style.top = `${Math.round(y)}px`;
+  swipeFingerRing.classList.remove('hidden');
+}
+
+function hideFingerRing() {
+  if (swipeFingerRing) {
+    swipeFingerRing.classList.add('hidden');
+  }
+}
+
+function trySwipeTurn(dir) {
+  if (!dir) return false;
+  const prevQ = state.bug.inputQueue.length;
+  const prevHead = state.bug.inputQueue[prevQ - 1] || state.bug.dir;
+  queueBugDirection(state, dir);
+  const nextHead = state.bug.inputQueue[state.bug.inputQueue.length - 1] || state.bug.dir;
+  if (state.bug.inputQueue.length > prevQ || nextHead !== prevHead) {
+    triggerHaptic(HAPTIC_PATTERNS.SWIPE);
+    return true;
+  }
+  return false;
+}
+
+if (mobileSwipePad) {
+  const supportsTouch = typeof window !== 'undefined' && 'ontouchstart' in window;
+
+  if (supportsTouch) {
+    mobileSwipePad.addEventListener(
+      'touchstart',
+      (e) => {
+        if (helpOverlayOpen || awaitingLeaderboardEntry || state.status !== GAME_STATUS.PLAYING) {
+          return;
+        }
+        const touch = e.changedTouches[0];
+        if (!touch) return;
+        e.preventDefault();
+        audio.ensureContext();
+        swipeStart = { x: touch.clientX, y: touch.clientY, id: touch.identifier };
+        updateFingerRingPosition(touch.clientX, touch.clientY);
+      },
+      { passive: false }
+    );
+
+    mobileSwipePad.addEventListener(
+      'touchmove',
+      (e) => {
+        if (!swipeStart || state.status !== GAME_STATUS.PLAYING) return;
+        const touch = Array.from(e.changedTouches).find((t) => t.identifier === swipeStart.id);
+        if (!touch) return;
+        e.preventDefault();
+        updateFingerRingPosition(touch.clientX, touch.clientY);
+        const dir = resolveSwipeDirection(
+          touch.clientX - swipeStart.x,
+          touch.clientY - swipeStart.y,
+          SWIPE_THRESHOLD_PX
+        );
+        if (dir) {
+          trySwipeTurn(dir);
+          swipeStart = { x: touch.clientX, y: touch.clientY, id: touch.identifier };
+        }
+      },
+      { passive: false }
+    );
+
+    const endTouch = (e) => {
+      if (!swipeStart) return;
+      const touch = Array.from(e.changedTouches).find((t) => t.identifier === swipeStart.id);
+      if (!touch) return;
+      if (state.status === GAME_STATUS.PLAYING) {
+        const dir = resolveSwipeDirection(
+          touch.clientX - swipeStart.x,
+          touch.clientY - swipeStart.y,
+          SWIPE_THRESHOLD_PX
+        );
+        if (dir) trySwipeTurn(dir);
+      }
+      swipeStart = null;
+      hideFingerRing();
+    };
+
+    mobileSwipePad.addEventListener('touchend', endTouch);
+    mobileSwipePad.addEventListener('touchcancel', () => {
+      swipeStart = null;
+      hideFingerRing();
+    });
+  } else {
+    mobileSwipePad.addEventListener('pointerdown', (e) => {
+      if (helpOverlayOpen || awaitingLeaderboardEntry || state.status !== GAME_STATUS.PLAYING) {
+        return;
+      }
+      e.preventDefault();
+      audio.ensureContext();
+      swipeStart = { x: e.clientX, y: e.clientY, id: e.pointerId };
+      if (mobileSwipePad.setPointerCapture) {
+        mobileSwipePad.setPointerCapture(e.pointerId);
+      }
+      updateFingerRingPosition(e.clientX, e.clientY);
+    });
+
+    mobileSwipePad.addEventListener('pointermove', (e) => {
+      if (!swipeStart || e.pointerId !== swipeStart.id || state.status !== GAME_STATUS.PLAYING) {
+        return;
+      }
+      updateFingerRingPosition(e.clientX, e.clientY);
+      const dir = resolveSwipeDirection(
+        e.clientX - swipeStart.x,
+        e.clientY - swipeStart.y,
+        SWIPE_THRESHOLD_PX
+      );
+      if (dir) {
+        trySwipeTurn(dir);
+        swipeStart = { x: e.clientX, y: e.clientY, id: e.pointerId };
+      }
+    });
+
+    const endPointer = (e) => {
+      if (!swipeStart || e.pointerId !== swipeStart.id) return;
+      if (state.status === GAME_STATUS.PLAYING) {
+        const dir = resolveSwipeDirection(
+          e.clientX - swipeStart.x,
+          e.clientY - swipeStart.y,
+          SWIPE_THRESHOLD_PX
+        );
+        if (dir) trySwipeTurn(dir);
+      }
+      swipeStart = null;
+      hideFingerRing();
+    };
+
+    mobileSwipePad.addEventListener('pointerup', endPointer);
+    mobileSwipePad.addEventListener('pointercancel', () => {
+      swipeStart = null;
+      hideFingerRing();
+    });
+  }
+}
+
 document.addEventListener('pointerdown', (e) => {
   if (helpOverlayOpen || awaitingLeaderboardEntry) {
     return;
@@ -837,42 +1039,7 @@ document.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       beginNewGame();
     }
-    return;
   }
-  if (state.status !== GAME_STATUS.PLAYING) return;
-  audio.ensureContext();
-  swipeStart = { x: e.clientX, y: e.clientY, pointerId: e.pointerId };
-});
-
-document.addEventListener('pointermove', (e) => {
-  if (!swipeStart || e.pointerId !== swipeStart.pointerId || state.status !== GAME_STATUS.PLAYING) {
-    return;
-  }
-  const dx = e.clientX - swipeStart.x;
-  const dy = e.clientY - swipeStart.y;
-  const dir = resolveSwipeDirection(dx, dy, SWIPE_THRESHOLD_PX);
-  if (!dir) return;
-
-  queueBugDirection(state, dir);
-  swipeStart = { x: e.clientX, y: e.clientY, pointerId: e.pointerId };
-});
-
-document.addEventListener('pointerup', (e) => {
-  if (swipeStart && e.pointerId === swipeStart.pointerId && state.status === GAME_STATUS.PLAYING) {
-    const dir = resolveSwipeDirection(
-      e.clientX - swipeStart.x,
-      e.clientY - swipeStart.y,
-      SWIPE_THRESHOLD_PX
-    );
-    if (dir) {
-      queueBugDirection(state, dir);
-    }
-  }
-  swipeStart = null;
-});
-
-document.addEventListener('pointercancel', () => {
-  swipeStart = null;
 });
 
 // UI Buttons
@@ -979,7 +1146,7 @@ function loop(now) {
       state.status === GAME_STATUS.TITLE || state.status === GAME_STATUS.GAME_OVER;
     if (isStaticSplash) {
       const entriesKey = (cachedRecords.entries || [])
-        .map((e) => `${e.id}:${e.level}:${e.bestLength}:${e.score}`)
+        .map((e) => `${e.id}:${e.level}:${e.bestLength}:${e.score}:${e.availablePoints || 0}`)
         .join(',');
       const splashKey = `${state.status}:${currentPalette}:${state.level}:${state.levelBestLength}:${state.totalScore}:${entriesKey}`;
       if (splashKey !== lastStaticSplashKey) {
@@ -994,16 +1161,9 @@ function loop(now) {
   requestAnimationFrame(loop);
 }
 
-// Initialize Title Screen preview
+// Initialize Title Screen preview (First-launch Help triggers on pressing Start in v3.0)
 startStage(state, 1, { resetScore: true, countdown: false });
 state.status = GAME_STATUS.TITLE;
-try {
-  if (!localStorage.getItem(HELP_SEEN_KEY)) {
-    helpOverlayOpen = true;
-  }
-} catch {
-  // Ignore storage access errors
-}
 syncOverlays();
 updateHUD();
 syncBezelIcons();

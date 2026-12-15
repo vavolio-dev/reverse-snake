@@ -36,11 +36,10 @@ export function selectSnakeTarget(
   return { target: bugPos, isFrenzy: false };
 }
 
-export function shouldUseFloodFill(level, length, isFrenzy) {
+export function shouldUseFloodFill(level, length, isFrenzy, initialAvailableTiles = 625) {
   if (isFrenzy) return false;
-  if (level <= 2) return length >= 14;
-  if (level <= 4) return length >= 10;
-  return true;
+  const fillRatio = length / Math.max(1, initialAvailableTiles);
+  return level <= 3 ? fillRatio >= 0.2 : fillRatio >= 0.15;
 }
 
 /**
@@ -101,6 +100,7 @@ export function chooseSnakeDirection({
   cols = GRID_COLS,
   rows = GRID_ROWS,
   wrap = true,
+  initialAvailableTiles = cols * rows,
 }) {
   const head = segments[0];
   const { target, isFrenzy } = selectSnakeTarget(head, bugPos, droppedBaits, cols, rows, wrap);
@@ -113,24 +113,29 @@ export function chooseSnakeDirection({
     bodySet.add(tileKey(segments[i].x, segments[i].y));
   }
 
-  // Fermented / Dizzy Bait roll during digestion slowdown (v1.2)
+  // Fermented / Dizzy Bait roll during digestion slowdown (v1.2+)
   if (isDigesting && dizzyChance > 0 && rng() < dizzyChance) {
     const safeTurns = [];
+    const openTurns = [];
     for (const dirName of [relDirs.LEFT, relDirs.RIGHT]) {
       const next = stepTile(head, dirName, cols, rows, wrap);
       if (!next) continue;
       const key = tileKey(next.x, next.y);
       if (!wallSet.has(key) && !bodySet.has(key)) {
         safeTurns.push(dirName);
+        if (countReachableTiles(next, wallSet, bodySet, 5, cols, rows, wrap) >= 4) {
+          openTurns.push(dirName);
+        }
       }
     }
-    if (safeTurns.length > 0) {
-      const pick = safeTurns[Math.floor(rng() * safeTurns.length)];
+    const turnPool = openTurns.length > 0 ? openTurns : safeTurns;
+    if (turnPool.length > 0) {
+      const pick = turnPool[Math.floor(rng() * turnPool.length)];
       return { dir: pick, isFrenzy, isDizzyTurn: true, target };
     }
   }
 
-  const useFloodFill = shouldUseFloodFill(level, segments.length, isFrenzy);
+  const useFloodFill = shouldUseFloodFill(level, segments.length, isFrenzy, initialAvailableTiles);
   const safeMoves = [];
   const bodyCollisions = [];
 

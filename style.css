@@ -685,36 +685,23 @@ body.mode-mobile .lcd-frame {
   box-shadow: none;
 }
 
-/* Mobile Bottom Dual Rounded Throw-Bait Controls */
+/* Mobile Bottom 1 : 3 : 1 Touch Deck (THROW | SWIPE | THROW) */
 .controls-deck {
   margin-top: 8px;
-  display: flex;
+  display: grid;
+  grid-template-columns: 1fr 3fr 1fr;
   flex: 1;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 4px 10px 0;
+  min-height: 112px;
+  gap: 8px;
+  padding: 2px 8px 4px;
   touch-action: none;
 }
 
-.mobile-swipe-hint {
-  flex: 1;
-  text-align: center;
-  font-size: 0.68rem;
-  font-weight: 800;
-  letter-spacing: 0.06em;
-  line-height: 1.35;
-  color: #c8d5ec;
-  opacity: 0.78;
-  pointer-events: none;
-}
-
-/* Rounded Tactile Throw-Bait Buttons — invert colors when armed */
-.drop-btn {
-  flex: 0 0 auto;
-  width: clamp(88px, 24vw, 114px);
-  height: clamp(88px, 24vw, 114px);
-  border-radius: 50%;
+.touch-throw-zone {
+  width: 100%;
+  height: 100%;
+  min-height: 98px;
+  border-radius: 8px;
   border: 3px solid #141923;
   background: #333e52;
   color: #93a3bf;
@@ -723,38 +710,143 @@ body.mode-mobile .lcd-frame {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 3px;
-  padding: 6px;
+  gap: 4px;
+  padding: 6px 4px;
   cursor: not-allowed;
-  box-shadow: 0 4px 0 #131822;
+  box-shadow: 0 3px 0 #131822;
   transition: background-color 0.12s ease, color 0.12s ease, transform 0.08s ease;
   touch-action: manipulation;
 }
 
-.drop-btn .drop-label {
-  font-size: 0.96rem;
+.touch-throw-zone .drop-label {
+  font-size: 0.86rem;
   font-weight: 900;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.06em;
 }
 
-.drop-btn .drop-sub {
+.touch-throw-zone .drop-sub {
   font-size: 0.62rem;
   font-weight: 800;
   letter-spacing: 0.04em;
 }
 
-.drop-btn.ready {
+.touch-throw-zone.ready {
   background: var(--lcd-bg);
   color: var(--lcd-fg);
   border-color: var(--lcd-fg);
   cursor: pointer;
-  box-shadow: 0 4px 0 var(--lcd-fg);
+  box-shadow: 0 3px 0 var(--lcd-fg);
   animation: drop-pulse 0.7s infinite alternate;
 }
 
-.drop-btn.ready:active {
+.touch-throw-zone.ready:active {
   transform: translateY(2px);
-  box-shadow: 0 2px 0 var(--lcd-fg);
+  box-shadow: 0 1px 0 var(--lcd-fg);
+}
+
+.mobile-swipe-pad {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 98px;
+  border: 3px solid #141923;
+  border-radius: 8px;
+  background: rgba(155, 188, 15, 0.14);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  overflow: hidden;
+  touch-action: none;
+  box-shadow: inset 0 2px 8px rgba(0, 0, 0, 0.28);
+}
+
+body.theme-backlight .mobile-swipe-pad {
+  background: rgba(199, 240, 216, 0.16);
+}
+
+.swipe-corner {
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  border-color: var(--lcd-bg);
+  border-style: solid;
+  opacity: 0.55;
+  pointer-events: none;
+}
+
+.swipe-corner.tl {
+  top: 5px;
+  left: 5px;
+  border-width: 2px 0 0 2px;
+}
+
+.swipe-corner.tr {
+  top: 5px;
+  right: 5px;
+  border-width: 2px 2px 0 0;
+}
+
+.swipe-corner.bl {
+  bottom: 5px;
+  left: 5px;
+  border-width: 0 0 2px 2px;
+}
+
+.swipe-corner.br {
+  bottom: 5px;
+  right: 5px;
+  border-width: 0 2px 2px 0;
+}
+
+.swipe-watermark {
+  font-size: 1.05rem;
+  font-weight: 900;
+  letter-spacing: 0.22em;
+  color: var(--lcd-bg);
+  opacity: 0.34;
+  pointer-events: none;
+}
+
+.mobile-swipe-hint {
+  text-align: center;
+  font-size: 0.64rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  line-height: 1.25;
+  color: #c8d5ec;
+  opacity: 0.82;
+  pointer-events: none;
+  padding: 0 8px;
+}
+
+.swipe-finger-ring {
+  position: absolute;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: 2px solid var(--lcd-bg);
+  background: rgba(155, 188, 15, 0.18);
+  box-shadow: 0 0 0 1px var(--lcd-fg);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  z-index: 2;
+}
+
+.swipe-finger-ring::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 6px;
+  height: 6px;
+  background: var(--lcd-bg);
+  transform: translate(-50%, -50%);
+}
+
+.swipe-finger-ring.hidden {
+  display: none;
 }
 
 @keyframes drop-pulse {

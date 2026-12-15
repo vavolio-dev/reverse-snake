@@ -267,9 +267,9 @@ function drawStaticPromptBox(ctx, text, width, by, p, bh = 22) {
  */
 function drawParchmentLeaderboard(ctx, width, by, bh, records, p) {
   const entries = Array.isArray(records?.entries) ? records.entries : [];
-  const bw = 412;
+  const bw = 446;
   const bx = Math.round((width - bw) / 2);
-  const rollH = 14;
+  const rollH = 16;
   const bodyX = bx + 12;
   const bodyW = bw - 24;
   const bodyY = by + rollH - 2;
@@ -312,31 +312,46 @@ function drawParchmentLeaderboard(ctx, width, by, bh, records, p) {
     ctx.fillRect(bx + bw - 8, rollY + 4, 4, rollH - 8);
   }
 
-  // Etched header banner inside the top scroll roll
-  ctx.fillStyle = p.fg;
-  ctx.fillRect(bodyX + 54, by + 1, bodyW - 108, rollH - 2);
-  ctx.fillStyle = p.bg;
-  ctx.font = 'bold 11px "Courier New", Courier, monospace';
-  ctx.textAlign = 'center';
-  ctx.fillText('TOP 5 LEGENDS · LVL · LEN', width / 2, by + rollH - 3);
+  // Etched header banner inside the top scroll roll (+10% larger typography), aligned with columns
+  const col1X = bodyX + 16;
+  const col2X = bodyX + 190;
+  const col3X = bodyX + 286;
+  const col4X = bodyX + bodyW - 16;
 
-  // 5 ranked rows with larger, easy-to-read typography
-  const rowAreaTop = bodyY + 6;
-  const rowStep = Math.floor((bodyH - 10) / 5);
   ctx.fillStyle = p.fg;
-  ctx.font = 'bold 12.5px "Courier New", Courier, monospace';
+  ctx.fillRect(bodyX + 6, by + 1, bodyW - 12, rollH - 2);
+  ctx.fillStyle = p.bg;
+  ctx.font = 'bold 12px "Courier New", Courier, monospace';
   ctx.textAlign = 'left';
+  ctx.fillText('TOP 5 LEGENDS', col1X, by + rollH - 3);
+  ctx.textAlign = 'center';
+  ctx.fillText('LVL', col2X, by + rollH - 3);
+  ctx.fillText('LEN', col3X, by + rollH - 3);
+  ctx.textAlign = 'right';
+  ctx.fillText('PTS', col4X, by + rollH - 3);
+
+  // 5 ranked rows (+10% larger font: 13.8px) spread evenly across full table width
+  const rowAreaTop = bodyY + 5;
+  const rowStep = Math.floor((bodyH - 8) / 5);
+  ctx.fillStyle = p.fg;
+  ctx.font = 'bold 13.8px "Courier New", Courier, monospace';
 
   for (let i = 0; i < 5; i += 1) {
-    const rowY = rowAreaTop + i * rowStep + rowStep - 3;
+    const rowY = rowAreaTop + i * rowStep + rowStep - 2;
     const e = entries[i];
     const rankText = `#${i + 1}`;
     const idText = e ? String(e.id || 'BUG01').padEnd(5, ' ').slice(0, 5) : '-----';
-    const lvlText = e ? `LVL ${formatPad(e.level || 1, 2)}` : 'LVL --';
-    const lenText = e ? `LEN ${formatPad(e.bestLength || 0, 2)}` : 'LEN --';
+    const lvlText = e ? formatPad(e.level || 1, 2) : '--';
+    const lenText = e ? formatPad(e.bestLength || 0, 3) : '---';
+    const ptsText = e ? formatPad(e.availablePoints ?? e.walletPoints ?? 0, 5) : '-----';
 
-    ctx.fillText(`${rankText} ${idText}`, bodyX + 16, rowY);
-    ctx.fillText(`${lvlText}   ${lenText}`, bodyX + bodyW - 154, rowY);
+    ctx.textAlign = 'left';
+    ctx.fillText(`${rankText} ${idText}`, col1X, rowY);
+    ctx.textAlign = 'center';
+    ctx.fillText(lvlText, col2X, rowY);
+    ctx.fillText(lenText, col3X, rowY);
+    ctx.textAlign = 'right';
+    ctx.fillText(ptsText, col4X, rowY);
   }
 }
 

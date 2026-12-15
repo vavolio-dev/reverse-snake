@@ -22,6 +22,7 @@ export function mapSupabaseRowsToRecords(rows) {
     level: Number(row.level) || 1,
     bestLength: Number(row.best_length ?? row.bestLength) || 1,
     score: Number(row.score) || 0,
+    availablePoints: Number(row.available_points ?? row.availablePoints ?? row.walletPoints) || 0,
     date: row.created_at ? Date.parse(row.created_at) || Date.now() : Number(row.date) || Date.now(),
   }));
 
@@ -60,8 +61,8 @@ export async function fetchSupabaseLeaderboard(config, fetchImpl = globalThis.fe
   const publishableKey = String(config.publishableKey).trim();
   const endpoint =
     `${baseUrl}/rest/v1/leaderboard_entries` +
-    '?select=id,player_id,level,best_length,score,created_at' +
-    '&order=level.desc,best_length.desc,score.desc,created_at.asc,id.asc' +
+    '?select=id,player_id,level,best_length,score,available_points,created_at' +
+    '&order=level.desc,best_length.desc,score.desc,available_points.desc,created_at.asc,id.asc' +
     '&limit=5';
 
   try {

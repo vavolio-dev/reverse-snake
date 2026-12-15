@@ -75,8 +75,8 @@
                 <li><strong>PAUSE:</strong> P or ESC</li>
               </ul>
               <ul class="help-controls help-controls-mobile">
-                <li><strong>STEER:</strong> SWIPE anywhere on screen (No 180° reverse!)</li>
-                <li><strong>THROW BAIT:</strong> Tap bottom THROW buttons (When Snake is inside ring)</li>
+                <li><strong>STEER:</strong> SWIPE inside the center SWIPE pad (No 180° reverse!)</li>
+                <li><strong>THROW BAIT:</strong> Tap left/right THROW zones (When Snake is inside ring)</li>
                 <li><strong>PAUSE:</strong> Tap PAUSE on top bar</li>
               </ul>
               <div class="overlay-actions">
@@ -151,11 +151,11 @@
         </div>
       </div>
 
-      <!-- Mobile Bottom Dual Rounded Throw-Bait Controls (hidden on Desktop) -->
+      <!-- Mobile Bottom 1 : 3 : 1 Touch Deck (THROW | SWIPE | THROW) -->
       <footer class="controls-deck" id="controls-deck">
         <button
           id="btn-drop-left"
-          class="drop-btn drop-btn-round"
+          class="drop-btn touch-throw-zone"
           type="button"
           disabled
           aria-label="Throw Bait Left"
@@ -163,10 +163,23 @@
           <span class="drop-label">THROW</span>
           <span class="drop-sub">WAIT</span>
         </button>
-        <div class="mobile-swipe-hint" id="mobile-swipe-hint">SWIPE ANYWHERE TO STEER</div>
+        <div
+          id="mobile-swipe-pad"
+          class="mobile-swipe-pad"
+          role="application"
+          aria-label="Swipe Pad to Steer Bug"
+        >
+          <span class="swipe-corner tl" aria-hidden="true"></span>
+          <span class="swipe-corner tr" aria-hidden="true"></span>
+          <span class="swipe-corner bl" aria-hidden="true"></span>
+          <span class="swipe-corner br" aria-hidden="true"></span>
+          <span class="swipe-watermark" aria-hidden="true">SWIPE</span>
+          <span class="mobile-swipe-hint" id="mobile-swipe-hint">DRAG TO STEER</span>
+          <div class="swipe-finger-ring hidden" id="swipe-finger-ring" aria-hidden="true"></div>
+        </div>
         <button
           id="btn-drop-right"
-          class="drop-btn drop-btn-round"
+          class="drop-btn touch-throw-zone"
           type="button"
           disabled
           aria-label="Throw Bait Right"

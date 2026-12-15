@@ -13,11 +13,11 @@ import {
   DEFAULT_STARTING_LIVES,
   BAIT_SLOWDOWN_PERCENT,
   MIN_SNAKE_TICK_MS,
-  MIN_BASE_TICK_MS,
   RUN_COUNTDOWN_MS,
   GAME_OVER_TIMEOUT_MS,
   SCORE_CONFIG,
-  computeShedThresholdLength,
+  SHED_FILL_THRESHOLD,
+  SHED_BAITS_PER_DROP,
   getLevelConfig,
 } from '../src/core/constants.js';
 import {
@@ -56,6 +56,8 @@ import {
   canDropBait,
   triggerDropBait,
   resolveBaitThrow,
+  computeFillMetrics,
+  getEffectiveBugTickMs,
   getEffectiveSnakeTickMs,
   computeBaitSlowdownMs,
   stepBug,
@@ -87,6 +89,7 @@ import {
   renderPaletteIcon,
   renderSoundIcon,
 } from '../src/ui/bezelIcons.js';
+import { HAPTIC_PATTERNS, triggerHaptic } from '../src/ui/haptics.js';
 import { isMobileLayout } from '../src/ui/layout.js';
 import {
   createRunIntegrityTracker,
@@ -183,6 +186,7 @@ describe('Snake AI & Flood-Fill Lookahead', () => {
       droppedBaits: [],
       wallSet: walls,
       level: 4,
+      initialAvailableTiles: 60, // 10/60 >= 15% fill -> Cautious Veteran flood-fill active
     });
 
     expect(decision.isFrenzy).toBe(false);
@@ -209,6 +213,7 @@ describe('Core Mechanics, Scoring & Win/Loss Conditions', () => {
   it('enforces lure radius & ammo constraints on bait throws (including wrap-around)', () => {
     const state = createGameState();
     startStage(state, 1, { countdown: false });
+    const initialTick = state.snake.currentTickMs;
 
     expect(isSnakeInLureRadius(state)).toBe(false);
     expect(canDropBait(state)).toBe(false);
@@ -253,9 +258,9 @@ describe('Core Mechanics, Scoring & Win/Loss Conditions', () => {
 
     expect(state.status).toBe(GAME_STATUS.STAGE_CLEAR);
     const expectedScore = computeStageClearScore({ finalLength: 8, level: 2, lureTimeMs: 0 });
-    expect(expectedScore).toBe(8 * 50 + 200 * 2);
-    expect(computeLengthScore(8)).toBe(400);
-    expect(computeLevelBonus(2)).toBe(400);
+    expect(expectedScore).toBe(8 * 10 + 250 * 2);
+    expect(computeLengthScore(8)).toBe(80);
+    expect(computeLevelBonus(2)).toBe(500);
     expect(state.totalScore).toBe(expectedScore);
 
     const summary = computeStageClearSummary({
@@ -266,11 +271,11 @@ describe('Core Mechanics, Scoring & Win/Loss Conditions', () => {
     });
     expect(summary.stars).toBeUndefined();
     expect(summary.targetLength).toBeUndefined();
-    expect(summary.lureScore).toBe(50);
-    expect(summary.lengthScore).toBe(700);
-    expect(summary.levelBonus).toBe(400);
-    expect(summary.stageScore).toBe(1150);
-    expect(summary.totalScore).toBe(1250);
+    expect(summary.lureScore).toBe(16);
+    expect(summary.lengthScore).toBe(140);
+    expect(summary.levelBonus).toBe(500);
+    expect(summary.stageScore).toBe(656);
+    expect(summary.totalScore).toBe(756);
   });
 
   it('merges and ranks local high score records purely', () => {
@@ -403,37 +408,35 @@ describe('Core Mechanics, Scoring & Win/Loss Conditions', () => {
     expect(noBacktrack.bounced).toBe(false);
   });
 
-  it('slows snake inversely proportional to length after bait and recovers via fastForward', () => {
-    expect(computeBaitSlowdownMs(5)).toBe(2400);
-    expect(computeBaitSlowdownMs(12)).toBe(1000);
-    expect(computeBaitSlowdownMs(24)).toBe(500);
+  it('slows snake inversely proportional to length after bait (35% baseline + 25% fill peak) and recovers via fastForward', () => {
+    expect(computeBaitSlowdownMs(5)).toBe(2800);
+    expect(computeBaitSlowdownMs(13)).toBe(2000);
+    expect(computeBaitSlowdownMs(26)).toBe(1000);
+    expect(computeBaitSlowdownMs(100)).toBe(550);
 
     const state = createGameState();
     startStage(state, 1, { countdown: false });
     const initialTick = state.snake.currentTickMs;
 
     state.snake.dir = 'RIGHT';
-    state.snake.segments = [
-      { x: 5, y: 9 },
-      { x: 4, y: 9 },
-      { x: 3, y: 9 },
-      { x: 2, y: 9 },
-      { x: 1, y: 9 },
-    ];
+    state.snake.segments = Array.from({ length: 150 }, (_, i) => ({ x: i % 25, y: Math.floor(i / 25) }));
+    state.snake.segments[0] = { x: 5, y: 9 };
     state.droppedBaits = [{ x: 6, y: 9, createdAt: 0 }];
     state.bug.x = 20;
-    state.bug.y = 0;
+    state.bug.y = 20;
 
     stepSnake(state);
-    expect(state.snake.slowdownRemainingMs).toBe(2400);
-    const normalAfterEat = state.levelConfig.baseTickMs * 0.965;
-    const expectedSlowTick = normalAfterEat / (1 - BAIT_SLOWDOWN_PERCENT);
+    expect(state.snake.slowdownRemainingMs).toBe(computeBaitSlowdownMs(150));
+    const { fillProgress25 } = computeFillMetrics(state);
+    const expectedBase = 220 - fillProgress25 * (220 - 150);
+    const effectScale = 0.35 + 0.65 * fillProgress25;
+    const expectedSlowTick = expectedBase / (1 - effectScale * BAIT_SLOWDOWN_PERCENT);
     expect(getEffectiveSnakeTickMs(state)).toBeCloseTo(expectedSlowTick, 2);
 
-    // Keep bug safely away while fast-forwarding 2.5s cleanly
-    for (let i = 0; i < 25; i += 1) {
+    // Keep bug safely away while fast-forwarding 1s cleanly
+    for (let i = 0; i < 10; i += 1) {
       state.bug.x = 20;
-      state.bug.y = 0;
+      state.bug.y = 20;
       fastForward(state, 0.1);
     }
     expect(state.status).toBe(GAME_STATUS.PLAYING);
@@ -444,6 +447,7 @@ describe('Core Mechanics, Scoring & Win/Loss Conditions', () => {
   it('handles ammo pickup cap and pause toggling', () => {
     const state = createGameState();
     startStage(state, 1, { countdown: false });
+    const initialTick = state.snake.currentTickMs;
 
     state.ammoPickups = [{ x: 19, y: 15, spawnedAt: 0 }];
     state.bug.x = 20;
@@ -484,6 +488,7 @@ describe('Deterministic Simulation & Debug State Hooks', () => {
   it('supports synchronous stepFrame, stepFrames, and fastForward', () => {
     const state = createGameState();
     startStage(state, 1, { countdown: false });
+    const initialTick = state.snake.currentTickMs;
 
     stepFrame(state, 20);
     expect(state.elapsedMs).toBe(20);
@@ -568,43 +573,46 @@ describe('Deterministic Simulation & Debug State Hooks', () => {
 });
 
 describe('GDD v1.2 Upgrades', () => {
-  it('enforces tighter v1.2 level progression parameters and flood-fill gates', () => {
+  it('enforces v3.0 level progression parameters and 10% fill-capacity flood-fill gates', () => {
     expect(DEFAULT_MAX_ACTIVE_BAITS).toBe(1);
     expect(getLevelConfig(1)).toMatchObject({
       lureRadius: 3,
       throwPower: 2,
       maxActiveBaits: 1,
-      dizzyChance: 0.35,
+      growthPerBait: 4,
+      dizzyChance: 0.45,
       shedScales: true,
-      shedThresholdLength: 25,
     });
     expect(getLevelConfig(3)).toMatchObject({
       lureRadius: 2,
       throwPower: 3,
-      dizzyChance: 0.2,
+      growthPerBait: 4,
+      dizzyChance: 0.38,
       shedScales: true,
-      shedThresholdLength: 23,
     });
     expect(getLevelConfig(5)).toMatchObject({
       lureRadius: 2,
       throwPower: 4,
-      dizzyChance: 0.1,
+      growthPerBait: 3,
+      dizzyChance: 0.3,
       shedScales: true,
     });
     expect(getLevelConfig(6)).toMatchObject({
       lureRadius: 1,
       throwPower: 4,
-      dizzyChance: 0.1,
+      growthPerBait: 3,
+      dizzyChance: 0.26,
       shedScales: true,
     });
 
-    // Flood-fill progression gates
-    expect(shouldUseFloodFill(1, 13, false)).toBe(false);
-    expect(shouldUseFloodFill(1, 14, false)).toBe(true);
-    expect(shouldUseFloodFill(3, 9, false)).toBe(false);
-    expect(shouldUseFloodFill(3, 10, false)).toBe(true);
-    expect(shouldUseFloodFill(5, 5, false)).toBe(true);
-    expect(shouldUseFloodFill(5, 15, true)).toBe(false);
+    // Flood-fill progression gates at >= 20% fill (L1-3) and >= 15% fill (L4+), off in Frenzy
+    expect(shouldUseFloodFill(1, 124, false, 625)).toBe(false);
+    expect(shouldUseFloodFill(1, 125, false, 625)).toBe(true);
+    expect(shouldUseFloodFill(3, 124, false, 625)).toBe(false);
+    expect(shouldUseFloodFill(3, 125, false, 625)).toBe(true);
+    expect(shouldUseFloodFill(4, 93, false, 625)).toBe(false);
+    expect(shouldUseFloodFill(4, 94, false, 625)).toBe(true);
+    expect(shouldUseFloodFill(5, 200, true, 625)).toBe(false);
   });
 
   it('kills the bug immediately upon touching any segment of the snake body', () => {
@@ -688,6 +696,7 @@ describe('GDD v1.2 Upgrades', () => {
   it('caps active baits at 1 by default and supports configurable multi-bait upgrades & bounces', () => {
     const state = createGameState();
     startStage(state, 1, { countdown: false });
+    const initialTick = state.snake.currentTickMs;
 
     // Lure radius on Level 1 is 3 tiles; place snake head within 3 tiles and give 2 ammo
     state.bug.ammo = 2;
@@ -741,13 +750,11 @@ describe('GDD v1.2 Upgrades', () => {
     expect(targetPick.target).toMatchObject({ x: 8, y: 10 });
   });
 
-  it('sheds indestructible scales per bait eaten once reaching inverse-level length threshold and kills player on contact', () => {
-    expect(computeShedThresholdLength(1)).toBe(25);
-    expect(computeShedThresholdLength(5)).toBe(21);
-    expect(computeShedThresholdLength(10)).toBe(15);
-    expect(computeShedThresholdLength(14)).toBe(15);
+  it('sheds indestructible scales every 3 baits eaten above 45% fill capacity and kills player on contact', () => {
+    expect(SHED_FILL_THRESHOLD).toBe(0.45);
+    expect(SHED_BAITS_PER_DROP).toBe(3);
 
-    // Below threshold length on Level 1 (len 5 < 25): eating bait does NOT shed a scale
+    // Below 45% fill on Level 1 (len 5 < 282): eating bait does NOT shed a scale
     const l1 = createGameState({ rng: () => 0 });
     startStage(l1, 1, { countdown: false });
     l1.bug.x = 22;
@@ -761,41 +768,47 @@ describe('GDD v1.2 Upgrades', () => {
       { x: 1, y: 2 },
     ];
     l1.droppedBaits = [{ x: 6, y: 2, createdAt: 0 }];
-    for (let i = 0; i < 4; i += 1) {
+    for (let i = 0; i < 6; i += 1) {
       stepSnake(l1);
     }
     expect(l1.shedScales.size).toBe(0);
 
-    // At/above threshold length on Level 10 (len 15 >= 15): every bait eaten drops 1 Shed Scale
+    // At/above 45% fill capacity on Level 10: every 3rd bait eaten drops 1 Shed Scale
     const l10 = createGameState({ rng: () => 0 });
     startStage(l10, 10, { countdown: false });
     l10.bug.x = 22;
-    l10.bug.y = 0;
+    l10.bug.y = 22;
     l10.snake.dir = 'RIGHT';
-    l10.snake.segments = Array.from({ length: 15 }, (_, idx) => ({ x: 15 - idx, y: 2 }));
-    l10.droppedBaits = [{ x: 16, y: 2, createdAt: 0 }];
+    const above45Count = Math.ceil(l10.initialAvailableTiles * 0.45) + 2;
+    l10.snake.segments = Array.from({ length: above45Count }, (_, idx) => ({
+      x: (100 - idx) % 20 + 2,
+      y: Math.floor(idx / 20) + 1,
+    }));
+    l10.snake.segments[0] = { x: 5, y: 0 };
+    l10.snake.segments[1] = { x: 4, y: 0 };
+    l10.snake.segments[2] = { x: 3, y: 0 };
+    l10.snake.shedBaitsAboveThreshold = 2; // next bait is the 3rd above 35% fill
+    l10.droppedBaits = [{ x: 6, y: 0, createdAt: 0 }];
 
-    // Step 1 eats bait (+1 growth), Step 2 applies growth, Step 3 vacates tail & leaves Shed Scale
-    for (let i = 0; i < 3; i += 1) {
+    for (let i = 0; i < 5; i += 1) {
       stepSnake(l10);
     }
     expect(l10.shedScales.size).toBe(1);
 
-    const [scaleKey] = Array.from(l10.shedScales);
-    const [sx, sy] = scaleKey.split(',').map(Number);
-
     // Thrown bait bounces off Shed Scale
-    l10.bug.x = sx - 1;
-    l10.bug.y = sy;
+    const targetScaleKey = tileKey(12, 12);
+    l10.shedScales.add(targetScaleKey);
+    l10.bug.x = 11;
+    l10.bug.y = 12;
     l10.bug.dir = 'RIGHT';
     const bounce = resolveBaitThrow(l10, 2);
     expect(bounce.bounced).toBe(true);
-    expect(bounce.landing).not.toEqual({ x: sx, y: sy });
+    expect(bounce.landing).not.toEqual({ x: 12, y: 12 });
 
     // Stepping into Shed Scale with 2 lives loses 1 life & retries (same as Snake collision)
     l10.lives = 2;
-    l10.bug.x = sx - 1;
-    l10.bug.y = sy;
+    l10.bug.x = 11;
+    l10.bug.y = 12;
     l10.bug.dir = 'RIGHT';
     stepBug(l10);
     expect(l10.lives).toBe(1);
@@ -827,6 +840,7 @@ describe('GDD v1.3 Upgrades: Currency Scoring & Life Retry System', () => {
   it('accumulates lure proximity points in real time even when ammo is 0', () => {
     const state = createGameState();
     startStage(state, 1, { countdown: false });
+    const initialTick = state.snake.currentTickMs;
     state.bug.ammo = 0;
 
     // Place snake head within lureRadius (3) while keeping both stationary for 1s via slow ticks
@@ -836,29 +850,31 @@ describe('GDD v1.3 Upgrades: Currency Scoring & Life Retry System', () => {
     state.bug.tickMs = 5000;
     state.snake.segments[0] = { x: 10, y: 9 };
     state.snake.currentTickMs = 5000;
+    state.levelConfig.stageStartTickMs = 5000;
+    state.levelConfig.stageMaxTickMs = 5000;
     state.levelConfig.baseTickMs = 5000;
 
     expect(isSnakeInLureRadius(state)).toBe(true);
     fastForward(state, 1.0);
     expect(state.stageLureTimeMs).toBeCloseTo(1000, 1);
-    expect(computeLureScore(state.stageLureTimeMs)).toBe(25);
-    expect(state.totalScore).toBe(25);
+    expect(computeLureScore(state.stageLureTimeMs)).toBe(8);
+    expect(state.totalScore).toBe(8);
 
     // Move snake head outside lureRadius -> lure score stops increasing
     state.snake.segments[0] = { x: 2, y: 9 };
     expect(isSnakeInLureRadius(state)).toBe(false);
     fastForward(state, 1.0);
     expect(state.stageLureTimeMs).toBeCloseTo(1000, 1);
-    expect(state.totalScore).toBe(25);
+    expect(state.totalScore).toBe(8);
   });
 
-  it('awards three-part stage clear currency (lure + length*50 + level*200) into bankedScore', () => {
+  it('awards three-part stage clear currency (lure*8 + length*10 + level*250) into bankedScore', () => {
     const state = createGameState();
     startStage(state, 3);
     state.bankedScore = 500;
-    state.stageLureTimeMs = 2400; // floor(2.4 * 25) = 60 pts
-    state.stageLureScoreEarned = 60;
-    state.totalScore = 560;
+    state.stageLureTimeMs = 2400; // floor(2.4 * 8) = 19 pts
+    state.stageLureScoreEarned = 19;
+    state.totalScore = 519;
 
     state.snake.dir = 'RIGHT';
     state.snake.pendingGrowth = 1;
@@ -880,14 +896,14 @@ describe('GDD v1.3 Upgrades: Currency Scoring & Life Retry System', () => {
     expect(state.lastClearSummary).toMatchObject({
       level: 3,
       finalLength: 8,
-      lureScore: 60,
-      lengthScore: 400, // 8 * 50
-      levelBonus: 600, // 3 * 200
-      stageScore: 1060,
-      totalScore: 1560, // 500 + 1060
+      lureScore: 19,
+      lengthScore: 80, // 8 * 10
+      levelBonus: 750, // 3 * 250
+      stageScore: 849,
+      totalScore: 1349, // 500 + 849
     });
-    expect(state.bankedScore).toBe(1560);
-    expect(state.totalScore).toBe(1560);
+    expect(state.bankedScore).toBe(1349);
+    expect(state.totalScore).toBe(1349);
   });
 
   it('retries current stage when lives > 0 on collision, preserving bankedScore and clearing stage hazards', () => {
@@ -1043,8 +1059,8 @@ describe('Adaptive 8-Bit Soundtrack Profile', () => {
 });
 
 describe('v2.1 Upgrade Shop, Closed Edges, Life Restore & Speed Cap', () => {
-  it('exposes GAME_VERSION v2.6 and enforces ascending base costs with BAIT SPAWNS in position 4', () => {
-    expect(GAME_VERSION).toBe('v2.6');
+  it('exposes GAME_VERSION v3.1 and enforces ascending base costs with BAIT SPAWNS in position 4', () => {
+    expect(GAME_VERSION).toBe('v3.1');
     expect(getLevelConfig(1).targetLength).toBeUndefined();
     expect(SHOP_CATALOG.map((item) => item.id)).toEqual([
       'maxAmmo',
@@ -1066,22 +1082,24 @@ describe('v2.1 Upgrade Shop, Closed Edges, Life Restore & Speed Cap', () => {
     }
   });
 
-  it('caps base speed only at Level 10 and keeps Snake slower than Bug', () => {
-    expect(getLevelConfig(1).baseTickMs).toBe(210);
-    expect(getLevelConfig(8).baseTickMs).toBe(140);
-    expect(getLevelConfig(9).baseTickMs).toBe(130);
-    expect(getLevelConfig(10).baseTickMs).toBe(MIN_BASE_TICK_MS);
-    expect(MIN_BASE_TICK_MS).toBe(120);
-    expect(getLevelConfig(12).baseTickMs).toBe(120);
-    expect(MIN_SNAKE_TICK_MS).toBe(100);
+  it('interpolates stage speed from startTick to maxTick at 25% fill capacity and keeps Bug ~22-25% faster dynamically', () => {
+    expect(getLevelConfig(1).stageStartTickMs).toBe(220);
+    expect(getLevelConfig(1).stageMaxTickMs).toBe(150);
+    expect(getLevelConfig(10).stageStartTickMs).toBe(180);
+    expect(getLevelConfig(10).stageMaxTickMs).toBe(115);
+    expect(getLevelConfig(12).stageMaxTickMs).toBe(115);
+    expect(MIN_SNAKE_TICK_MS).toBe(104);
 
     const state = createGameState();
     startStage(state, 10, { resetScore: true });
-    state.snake.baitsEaten = 20;
+    expect(state.bug.tickMs).toBe(Math.round(180 * 0.78));
+    // Above 25% fill capacity with frenzy active, clamped at MIN_SNAKE_TICK_MS (104ms) > dynamic Bug tick (90ms)
+    state.snake.segments = Array.from({ length: 165 }, (_, i) => ({ x: i % 25, y: Math.floor(i / 25) }));
     state.snake.isFrenzy = true;
-    // Even under extreme growth + frenzy, Snake tick never drops below MIN_SNAKE_TICK_MS (100ms) > Bug tick (94ms)
-    expect(getEffectiveSnakeTickMs(state)).toBe(MIN_SNAKE_TICK_MS);
-    expect(state.bug.tickMs).toBeLessThan(MIN_SNAKE_TICK_MS);
+    expect(getEffectiveSnakeTickMs(state)).toBeCloseTo(115 / 1.1, 2);
+    expect(getEffectiveSnakeTickMs(state)).toBeGreaterThanOrEqual(MIN_SNAKE_TICK_MS);
+    expect(getEffectiveBugTickMs(state)).toBe(Math.round(115 * 0.78));
+    expect(getEffectiveBugTickMs(state)).toBeLessThan(MIN_SNAKE_TICK_MS);
   });
 
   it('switches to closed non-wrapping arena edges from Level 10 onward', () => {
@@ -1124,24 +1142,16 @@ describe('v2.1 Upgrade Shop, Closed Edges, Life Restore & Speed Cap', () => {
     expect(state.droppedBaits[0].y).toBeLessThan(18);
   });
 
-  it('calibrates Level 1 clear earnings around upgraded v2.1 MAX AMMO (900) vs EXTRA LIFE (1350)', () => {
-    // Clearing Level 1 at len=10 with 2s lure: 200 + 500 + 50 = 750 (< 900)
-    const tenClear = computeStageClearSummary({
+  it('calibrates Level 1 clear earnings around 30% fill capacity (~185 segments) for the Upgrade Shop', () => {
+    // Clearing Level 1 at ~30% fill (185 segments) with 25s lure: 200 + 1850 + 250 = 2300 PTS
+    const thirtyPctClear = computeStageClearSummary({
       level: 1,
-      finalLength: 10,
-      lureTimeMs: 2000,
+      finalLength: 185,
+      lureTimeMs: 25000,
     });
-    expect(tenClear.stageScore).toBe(750);
-    expect(tenClear.stageScore).toBeLessThan(900);
-
-    // Clearing Level 1 at len=12 with 4s lure: 200 + 600 + 100 = 900 (unlocks MAX AMMO!)
-    const minAmmoClear = computeStageClearSummary({
-      level: 1,
-      finalLength: 12,
-      lureTimeMs: 4000,
-    });
-    expect(minAmmoClear.stageScore).toBe(900);
-    expect(minAmmoClear.stageScore).toBeLessThan(1350);
+    expect(thirtyPctClear.stageScore).toBe(2300);
+    expect(thirtyPctClear.stageScore).toBeGreaterThan(1800);
+    expect(thirtyPctClear.stageScore).toBeLessThan(2600);
   });
 
   it('deducts walletPoints, restores full maxLives on new stage start, keeps decremented lives on retry, and expands pickups', () => {
@@ -1603,7 +1613,7 @@ describe('Supabase Cloud Leaderboard Client', () => {
 
     const fetched = await fetchSupabaseLeaderboard(config, mockFetch);
     expect(calls[0].url).toBe(
-      'https://demo.supabase.co/rest/v1/leaderboard_entries?select=id,player_id,level,best_length,score,created_at&order=level.desc,best_length.desc,score.desc,created_at.asc,id.asc&limit=5'
+      'https://demo.supabase.co/rest/v1/leaderboard_entries?select=id,player_id,level,best_length,score,available_points,created_at&order=level.desc,best_length.desc,score.desc,available_points.desc,created_at.asc,id.asc&limit=5'
     );
     expect(calls[0].init.headers.apikey).toBe('sb_publishable_testkey');
     expect(calls[0].init.headers.Authorization).toBe('Bearer sb_publishable_testkey');
@@ -1887,13 +1897,13 @@ describe('v2.5 Anti-Cheat Integrity, Physics Plausibility & Tamper Resistance', 
       }).reason
     ).toBe('implausible_bait_economy');
 
-    // Valid 12-second Level 1 run passes cleanly
+    // Valid 12-second Level 1 run passes cleanly under v3.0 scoring (8*4 + 9*10 + 250 = 372)
     expect(
       verifyStagePlausibility({
         mode: 'checkpoint',
         level: 1,
         reportedLength: 9,
-        reportedScore: 100 + 9 * 50 + 200,
+        reportedScore: 32 + 9 * 10 + 250,
         lureTimeMs: 4000,
         pickups: 2,
         throws: 2,
@@ -1915,5 +1925,69 @@ describe('v2.6 Bezel Pixel Icons & Goal Removal', () => {
     expect(renderMusicIcon(false)).toContain('<svg');
     expect(renderMusicIcon(true)).toContain('<svg');
     expect(renderHelpIcon()).toContain('<svg');
+  });
+});
+
+describe('v3.1 25% Fill Capacity Anchor, 35% Effect Floor, Uncapped Growth & Haptics', () => {
+  it('ramps speed to max at 25% fill and scales slowdown/dizzy from 35% baseline floor to 100% peak at 25% fill', () => {
+    const state = createGameState();
+    startStage(state, 1, { resetScore: true, countdown: false });
+    expect(state.initialAvailableTiles).toBe(625);
+
+    // Baseline floor at 0% fill: 35% of peak slowdown/dizzy
+    expect(computeEffectiveSlowdownPercent(0, 0)).toBeCloseTo(0.35 * 0.3, 4);
+    expect(computeEffectiveDizzyChance(0.45, 0, 0)).toBeCloseTo(0.35 * 0.45, 4);
+
+    // At 12.5% fill (~78 segments -> fillProgress25 ~ 0.5): halfway between 220ms and 150ms (185ms)
+    state.snake.segments = Array.from({ length: 78 }, (_, i) => ({ x: i % 25, y: Math.floor(i / 25) }));
+    const mHalf = computeFillMetrics(state);
+    expect(mHalf.fillProgress25).toBeCloseTo(78 / 156.25, 3);
+    expect(computeEffectiveSlowdownPercent(0, 0.5)).toBeCloseTo((0.35 + 0.65 * 0.5) * 0.3, 4);
+    expect(computeEffectiveDizzyChance(0.45, 0, 0.5)).toBeCloseTo((0.35 + 0.65 * 0.5) * 0.45, 4);
+
+    // At 25% fill (157 segments -> fillProgress25 = 1.0): hits stageMaxTickMs (150ms) and full peak poison
+    state.snake.segments = Array.from({ length: 157 }, (_, i) => ({ x: i % 25, y: Math.floor(i / 25) }));
+    expect(computeFillMetrics(state).fillProgress25).toBe(1);
+    expect(getEffectiveSnakeTickMs(state)).toBe(150);
+    expect(computeEffectiveSlowdownPercent(5, 1)).toBeCloseTo(0.6, 4);
+    expect(computeEffectiveDizzyChance(0.45, 5, 1)).toBeCloseTo(0.85, 4);
+
+    // Uncapped growth above 25% fill (e.g., 350 segments) continues growing cleanly
+    state.snake.segments = Array.from({ length: 350 }, (_, i) => ({ x: i % 25, y: Math.floor(i / 25) }));
+    expect(computeFillMetrics(state).fillRatio).toBeCloseTo(350 / 625, 4);
+    expect(computeFillMetrics(state).fillProgress25).toBe(1);
+    expect(getEffectiveSnakeTickMs(state)).toBe(150);
+  });
+
+  it('ranks Top-5 leaderboard entries using availablePoints as tiebreaker and preserves it across merges', () => {
+    let records = { highScore: 0, bestLength: 0, entries: [] };
+    records = mergeHighScoreRecords(records, {
+      id: 'LOWAP',
+      level: 2,
+      bestLength: 150,
+      score: 3000,
+      availablePoints: 200,
+      date: 1,
+    });
+    records = mergeHighScoreRecords(records, {
+      id: 'HIAP1',
+      level: 2,
+      bestLength: 150,
+      score: 3000,
+      availablePoints: 1450,
+      date: 2,
+    });
+    expect(records.entries.map((e) => `${e.id}:${e.availablePoints}`)).toEqual([
+      'HIAP1:1450',
+      'LOWAP:200',
+    ]);
+  });
+
+  it('defines distinct haptic patterns and safely no-ops when navigator.vibrate is unavailable', () => {
+    expect(HAPTIC_PATTERNS.SWIPE).toBe(15);
+    expect(HAPTIC_PATTERNS.THROW).toBe(20);
+    expect(HAPTIC_PATTERNS.AMMO_PICKUP).toBe(45);
+    expect(Array.from(HAPTIC_PATTERNS.BUG_DEATH)).toEqual([90, 40, 140]);
+    expect(triggerHaptic(HAPTIC_PATTERNS.SWIPE)).toBe(false);
   });
 });

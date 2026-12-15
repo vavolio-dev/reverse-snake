@@ -1,6 +1,6 @@
 {
   "name": "reverse-snake",
-  "version": "2.6.0",
+  "version": "3.1.0",
   "description": "Reverse Snake — Nokia 3310-inspired reverse-chase arcade web game",
   "type": "module",
   "scripts": {

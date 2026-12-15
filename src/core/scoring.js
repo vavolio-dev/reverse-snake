@@ -74,7 +74,7 @@ export function getNextDefaultBugId(existingEntries) {
 
 /**
  * Ranks leaderboard runs primarily by highest level reached, then by longest snake
- * length achieved in that level, then by cumulative score, then earlier date.
+ * length achieved in that level, then by cumulative score, then by unspent wallet points.
  */
 export function compareLeaderboardEntries(a, b) {
   const lvlDiff = (Number(b.level) || 1) - (Number(a.level) || 1);
@@ -83,6 +83,8 @@ export function compareLeaderboardEntries(a, b) {
   if (lenDiff !== 0) return lenDiff;
   const scoreDiff = (Number(b.score) || 0) - (Number(a.score) || 0);
   if (scoreDiff !== 0) return scoreDiff;
+  const availDiff = (Number(b.availablePoints) || 0) - (Number(a.availablePoints) || 0);
+  if (availDiff !== 0) return availDiff;
   return (Number(a.date) || 0) - (Number(b.date) || 0);
 }
 
@@ -95,6 +97,7 @@ export function normalizeLeaderboardEntries(entries, limit = LEADERBOARD_LIMIT) 
       level: Math.max(1, Math.floor(Number(e.level) || 1)),
       bestLength: Math.max(1, Math.floor(Number(e.bestLength) || 1)),
       score: Math.max(0, Math.floor(Number(e.score) || 0)),
+      availablePoints: Math.max(0, Math.floor(Number(e.availablePoints ?? e.walletPoints) || 0)),
       date: Number(e.date) || 0,
     }))
     .sort(compareLeaderboardEntries)
@@ -103,12 +106,13 @@ export function normalizeLeaderboardEntries(entries, limit = LEADERBOARD_LIMIT) 
 
 export function qualifiesForLeaderboard(
   existingEntries,
-  { level, bestLength, score = 0 },
+  { level, bestLength, score = 0, availablePoints = 0 },
   limit = LEADERBOARD_LIMIT
 ) {
   const lvl = Math.floor(Number(level) || 0);
   const len = Math.floor(Number(bestLength) || 0);
   const pts = Math.max(0, Math.floor(Number(score) || 0));
+  const avail = Math.max(0, Math.floor(Number(availablePoints) || 0));
   if (lvl < 1 || len < 1) return false;
 
   const sorted = normalizeLeaderboardEntries(existingEntries, limit);
@@ -117,12 +121,21 @@ export function qualifiesForLeaderboard(
   const fifth = sorted[limit - 1];
   if (lvl !== fifth.level) return lvl > fifth.level;
   if (len !== fifth.bestLength) return len > fifth.bestLength;
-  return pts > fifth.score;
+  if (pts !== fifth.score) return pts > fifth.score;
+  return avail > (fifth.availablePoints || 0);
 }
 
 export function mergeHighScoreRecords(
   existing,
-  { id = 'ANON', score = 0, level = 1, bestLength = 0, date = Date.now(), limit = LEADERBOARD_LIMIT }
+  {
+    id = 'ANON',
+    score = 0,
+    availablePoints = 0,
+    level = 1,
+    bestLength = 0,
+    date = Date.now(),
+    limit = LEADERBOARD_LIMIT,
+  }
 ) {
   const base = existing || { highScore: 0, bestLength: 0, entries: [] };
   const entries = normalizeLeaderboardEntries(base.entries, limit);
@@ -130,6 +143,7 @@ export function mergeHighScoreRecords(
   let maxLen = Number(base.bestLength) || 0;
 
   const cleanScore = Math.max(0, Math.floor(Number(score) || 0));
+  const cleanAvail = Math.max(0, Math.floor(Number(availablePoints) || 0));
   const cleanLevel = Math.max(1, Math.floor(Number(level) || 1));
   const cleanLen = Math.max(0, Math.floor(Number(bestLength) || 0));
 
@@ -142,6 +156,7 @@ export function mergeHighScoreRecords(
       level: cleanLevel,
       bestLength: cleanLen,
       score: cleanScore,
+      availablePoints: cleanAvail,
       date: Number(date) || Date.now(),
     });
   }
