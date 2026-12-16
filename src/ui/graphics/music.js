@@ -5,8 +5,8 @@ import {
   LAYER3_COUNTER_BASS,
   midiToHz,
   computeMusicProfile,
-} from '../core/music.js';
-import { GAME_STATUS } from '../core/constants.js';
+} from '../../core/music.js';
+import { GAME_STATUS } from '../../core/constants.js';
 
 export class RetroMusicSequencer {
   constructor(getContext) {

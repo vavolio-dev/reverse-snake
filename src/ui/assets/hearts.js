@@ -1,4 +1,4 @@
-import { MAX_LIVES_CAP } from '../core/constants.js';
+import { MAX_LIVES_CAP } from '../../core/constants.js';
 
 const FULL_HEART_PATH = [
   'M1 0h2v1H1zM6 0h2v1H6z',

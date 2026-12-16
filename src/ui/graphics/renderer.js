@@ -1,5 +1,5 @@
-import { GAME_STATUS } from '../core/constants.js';
-import { isSnakeInLureRadius } from '../core/engine.js';
+import { GAME_STATUS } from '../../core/constants.js';
+import { isSnakeInLureRadius } from '../../core/engine.js';
 import { drawTitleSplash, drawGameOverSplash } from './splashArt.js';
 
 export const PALETTES = {

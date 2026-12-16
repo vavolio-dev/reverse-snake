@@ -1,11 +1,11 @@
-import { GAME_VERSION } from '../core/constants.js';
+import { GAME_VERSION } from '../../core/constants.js';
 import {
   TITLE_ART,
   TITLE_ART_FRAME2,
   GAMEOVER_ART,
   GAMEOVER_ART_FRAME2,
   decodeRleGrid,
-} from './splashData.js';
+} from '../assets/splashData.js';
 
 export const TITLE_ANIM_FRAME_MS = 650;
 export const GAMEOVER_ANIM_FRAME_MS = 2600;

@@ -33,7 +33,7 @@ function leaderboardPlugin() {
 function integrityObfuscationPlugin() {
   const obfuscatedTargets = [
     '/src/core/integrity.js',
-    '/src/ui/supabaseLeaderboard.js',
+    '/src/services/supabaseLeaderboard.js',
   ];
 
   return {

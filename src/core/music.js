@@ -30,8 +30,8 @@ export function midiToHz(midi) {
 export function getMusicThresholds(startLength, initialAvailableTiles = 625) {
   const avail = Math.max(1, Math.floor(initialAvailableTiles));
   return {
-    tier2Length: Math.ceil(avail * 0.125),
-    tier3Length: Math.ceil(avail * 0.25),
+    tier2Length: Math.ceil(avail * 0.08),
+    tier3Length: Math.ceil(avail * 0.125),
   };
 }
 
